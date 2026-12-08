@@ -3,7 +3,7 @@ import { Server as SocketIOServer, Socket } from 'socket.io';
 import { parse as parseCookie } from 'cookie';
 import { SESSION_COOKIE_NAME } from '../config/env';
 import { getUserBySessionId } from '../middleware/auth';
-import { db } from '../database/db';
+import { queryAll, queryOne } from '../database/db';
 import { PublicUser } from '../types';
 
 interface AuthenticatedSocket extends Socket {
@@ -24,7 +24,6 @@ export interface OnlineUserSummary {
 }
 
 let ioInstance: SocketIOServer | null = null;
-// Map of userId -> Set of connected socket IDs (handles multiple tabs & devices without double counting)
 const onlineUserSockets = new Map<number, Set<string>>();
 
 function pruneDeadSockets(): void {
@@ -53,33 +52,32 @@ export function isUserOnline(userId: number): boolean {
   return Boolean(sockets && sockets.size > 0);
 }
 
-export function getOnlineUsersList(): OnlineUserSummary[] {
+export async function getOnlineUsersList(): Promise<OnlineUserSummary[]> {
   const onlineIds = getOnlineUserIds();
   if (onlineIds.length === 0) return [];
 
-  const placeholders = onlineIds.map(() => '?').join(',');
-  const rows = db
-    .prepare(
-      `SELECT id, full_name, username, profile_image, bio, created_at
-       FROM users
-       WHERE id IN (${placeholders})
-       ORDER BY full_name ASC`
-    )
-    .all(...onlineIds) as Array<{
-      id: number;
-      full_name: string;
-      username: string;
-      profile_image: string | null;
-      bio: string;
-      created_at: string;
-    }>;
+  const rows = await queryAll<{
+    id: number;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+    bio: string;
+    created_at: string;
+  }>(
+    `SELECT id, full_name, username, profile_image, bio, created_at
+     FROM users
+     WHERE id = ANY($1::int[])
+     ORDER BY full_name ASC`,
+    [onlineIds]
+  );
 
   return rows.map((row) => ({ ...row, is_online: true as const }));
 }
 
-function broadcastOnlineUsersSync(): void {
+async function broadcastOnlineUsersSync(): Promise<void> {
   if (!ioInstance) return;
-  ioInstance.emit('online_users_sync', { users: getOnlineUsersList() });
+  const users = await getOnlineUsersList();
+  ioInstance.emit('online_users_sync', { users });
 }
 
 export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
@@ -92,7 +90,7 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
     pingTimeout: 10000,
   });
 
-  io.use((socket: AuthenticatedSocket, next) => {
+  io.use(async (socket: AuthenticatedSocket, next) => {
     try {
       const rawCookie = socket.handshake.headers.cookie;
       if (!rawCookie) {
@@ -103,7 +101,7 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
       if (!sessionId) {
         return next(new Error('Unauthorized'));
       }
-      const user = getUserBySessionId(sessionId);
+      const user = await getUserBySessionId(sessionId);
       if (!user) {
         return next(new Error('Unauthorized'));
       }
@@ -115,7 +113,7 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
     }
   });
 
-  io.on('connection', (socket: AuthenticatedSocket) => {
+  io.on('connection', async (socket: AuthenticatedSocket) => {
     const user = socket.data.user;
     if (!user) {
       socket.disconnect(true);
@@ -133,51 +131,61 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
     }
     sockets.add(socket.id);
 
-    // Immediately give this socket the authoritative deduplicated online list
-    socket.emit('online_users_sync', { users: getOnlineUsersList() });
+    try {
+      const onlineList = await getOnlineUsersList();
+      socket.emit('online_users_sync', { users: onlineList });
 
-    if (wasOffline) {
-      io.emit('user_online', {
-        user: {
-          id: user.id,
-          full_name: user.full_name,
-          username: user.username,
-          profile_image: user.profile_image,
-          bio: user.bio,
-          created_at: user.created_at,
-          is_online: true,
-        },
-      });
-      broadcastOnlineUsersSync();
+      if (wasOffline) {
+        io.emit('user_online', {
+          user: {
+            id: user.id,
+            full_name: user.full_name,
+            username: user.username,
+            profile_image: user.profile_image,
+            bio: user.bio,
+            created_at: user.created_at,
+            is_online: true,
+          },
+        });
+        io.emit('online_users_sync', { users: onlineList });
+      }
+    } catch (err) {
+      console.error('[Socket] Error syncing online users:', err);
     }
 
-    socket.on('join_channel', (payload: { channelId?: unknown }) => {
-      const channelId = Number(payload?.channelId);
-      if (!Number.isInteger(channelId) || channelId <= 0) {
-        socket.emit('channel_access_denied', { channelId: payload?.channelId });
-        return;
-      }
+    socket.on('join_channel', async (payload: { channelId?: unknown }) => {
+      try {
+        const channelId = Number(payload?.channelId);
+        if (!Number.isInteger(channelId) || channelId <= 0) {
+          socket.emit('channel_access_denied', { channelId: payload?.channelId });
+          return;
+        }
 
-      const channel = db
-        .prepare(`SELECT id, visibility FROM channels WHERE id = ?`)
-        .get(channelId) as { id: number; visibility: 'public' | 'private' } | undefined;
+        const channel = await queryOne<{ id: number; visibility: 'public' | 'private' }>(
+          `SELECT id, visibility FROM channels WHERE id = $1`,
+          [channelId]
+        );
 
-      if (!channel) {
-        socket.emit('channel_access_denied', { channelId });
-        return;
-      }
-
-      if (channel.visibility === 'private') {
-        const member = db
-          .prepare(`SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?`)
-          .get(channelId, user.id);
-        if (!member) {
+        if (!channel) {
           socket.emit('channel_access_denied', { channelId });
           return;
         }
-      }
 
-      socket.join(`channel:${channelId}`);
+        if (channel.visibility === 'private') {
+          const member = await queryOne(
+            `SELECT 1 FROM channel_members WHERE channel_id = $1 AND user_id = $2`,
+            [channelId, user.id]
+          );
+          if (!member) {
+            socket.emit('channel_access_denied', { channelId });
+            return;
+          }
+        }
+
+        socket.join(`channel:${channelId}`);
+      } catch {
+        socket.emit('channel_access_denied', { channelId: payload?.channelId });
+      }
     });
 
     socket.on('leave_channel', (payload: { channelId?: unknown }) => {
@@ -194,7 +202,7 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
         if (current.size === 0) {
           onlineUserSockets.delete(user.id);
           io.emit('user_offline', { userId: user.id });
-          broadcastOnlineUsersSync();
+          void broadcastOnlineUsersSync();
         }
       }
     });

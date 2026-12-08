@@ -17,8 +17,9 @@ if (fs.existsSync(rootEnvPath)) {
   LOADED_ENV_PATH = serverEnvPath;
 }
 
-export const DATABASE_DIR = path.join(ROOT_DIR, 'database');
-export const DB_PATH = process.env.DB_PATH?.trim() || path.join(DATABASE_DIR, 'interconnection.db');
+export const SCHEMA_PATH = path.join(ROOT_DIR, 'database', 'schema.sql');
+export const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
+export const DATABASE_URL_UNPOOLED = (process.env.DATABASE_URL_UNPOOLED || DATABASE_URL).trim();
 export const UPLOADS_DIR = path.join(SERVER_DIR, 'uploads');
 export const PRIVATE_UPLOADS_DIR = path.join(SERVER_DIR, 'private-uploads');
 export const PRIVATE_CHANNEL_UPLOADS_DIR = path.join(PRIVATE_UPLOADS_DIR, 'channels');

@@ -1,4 +1,4 @@
-import { db } from '../database/db';
+import { queryAll, queryOne } from '../database/db';
 
 export interface PostAuthorDTO {
   id: number;
@@ -41,7 +41,7 @@ interface PostRow {
   author_profile_image: string | null;
   likes_count: number;
   comments_count: number;
-  liked_by_me: number;
+  liked_by_me: boolean;
 }
 
 interface CommentRow {
@@ -69,8 +69,8 @@ function mapPostRow(row: PostRow): PostDTO {
       username: row.author_username,
       profile_image: row.author_profile_image,
     },
-    likes_count: row.likes_count,
-    comments_count: row.comments_count,
+    likes_count: Number(row.likes_count),
+    comments_count: Number(row.comments_count),
     liked_by_me: Boolean(row.liked_by_me),
   };
 }
@@ -102,93 +102,86 @@ const POST_SELECT_CLAUSE = `
     u.full_name AS author_full_name,
     u.username AS author_username,
     u.profile_image AS author_profile_image,
-    (SELECT COUNT(*) FROM likes l WHERE l.post_id = p.id) AS likes_count,
-    (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id) AS comments_count,
+    (SELECT COUNT(*)::int FROM likes l WHERE l.post_id = p.id) AS likes_count,
+    (SELECT COUNT(*)::int FROM comments c WHERE c.post_id = p.id) AS comments_count,
     EXISTS (
-      SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.user_id = ?
+      SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.user_id = $1
     ) AS liked_by_me
   FROM posts p
   JOIN users u ON u.id = p.user_id
 `;
 
-export function getPostById(postId: number, viewerId: number): PostDTO | null {
-  const row = db
-    .prepare(`${POST_SELECT_CLAUSE} WHERE p.id = ?`)
-    .get(viewerId, postId) as PostRow | undefined;
-
+export async function getPostById(postId: number, viewerId: number): Promise<PostDTO | null> {
+  const row = await queryOne<PostRow>(`${POST_SELECT_CLAUSE} WHERE p.id = $2`, [viewerId, postId]);
   return row ? mapPostRow(row) : null;
 }
 
-export function listPosts(options: {
+export async function listPosts(options: {
   viewerId: number;
   userId?: number;
   limit?: number;
   offset?: number;
-}): PostDTO[] {
+}): Promise<PostDTO[]> {
   const limit = Math.min(Math.max(options.limit ?? 30, 1), 100);
   const offset = Math.max(options.offset ?? 0, 0);
 
   if (options.userId) {
-    const rows = db
-      .prepare(
-        `${POST_SELECT_CLAUSE}
-         WHERE p.user_id = ?
-         ORDER BY p.created_at DESC, p.id DESC
-         LIMIT ? OFFSET ?`
-      )
-      .all(options.viewerId, options.userId, limit, offset) as PostRow[];
+    const rows = await queryAll<PostRow>(
+      `${POST_SELECT_CLAUSE}
+       WHERE p.user_id = $2
+       ORDER BY p.created_at DESC, p.id DESC
+       LIMIT $3 OFFSET $4`,
+      [options.viewerId, options.userId, limit, offset]
+    );
     return rows.map(mapPostRow);
   }
 
-  const rows = db
-    .prepare(
-      `${POST_SELECT_CLAUSE}
-       ORDER BY p.created_at DESC, p.id DESC
-       LIMIT ? OFFSET ?`
-    )
-    .all(options.viewerId, limit, offset) as PostRow[];
+  const rows = await queryAll<PostRow>(
+    `${POST_SELECT_CLAUSE}
+     ORDER BY p.created_at DESC, p.id DESC
+     LIMIT $2 OFFSET $3`,
+    [options.viewerId, limit, offset]
+  );
   return rows.map(mapPostRow);
 }
 
-export function listCommentsForPost(postId: number): CommentDTO[] {
-  const rows = db
-    .prepare(
-      `SELECT
-        c.id,
-        c.post_id,
-        c.user_id,
-        c.comment_text,
-        c.created_at,
-        u.full_name AS author_full_name,
-        u.username AS author_username,
-        u.profile_image AS author_profile_image
-      FROM comments c
-      JOIN users u ON u.id = c.user_id
-      WHERE c.post_id = ?
-      ORDER BY c.created_at ASC, c.id ASC`
-    )
-    .all(postId) as CommentRow[];
+export async function listCommentsForPost(postId: number): Promise<CommentDTO[]> {
+  const rows = await queryAll<CommentRow>(
+    `SELECT
+      c.id,
+      c.post_id,
+      c.user_id,
+      c.comment_text,
+      c.created_at,
+      u.full_name AS author_full_name,
+      u.username AS author_username,
+      u.profile_image AS author_profile_image
+    FROM comments c
+    JOIN users u ON u.id = c.user_id
+    WHERE c.post_id = $1
+    ORDER BY c.created_at ASC, c.id ASC`,
+    [postId]
+  );
 
   return rows.map(mapCommentRow);
 }
 
-export function getCommentById(commentId: number): CommentDTO | null {
-  const row = db
-    .prepare(
-      `SELECT
-        c.id,
-        c.post_id,
-        c.user_id,
-        c.comment_text,
-        c.created_at,
-        u.full_name AS author_full_name,
-        u.username AS author_username,
-        u.profile_image AS author_profile_image
-      FROM comments c
-      JOIN users u ON u.id = c.user_id
-      WHERE c.id = ?`
-    )
-    .get(commentId) as CommentRow | undefined;
+export async function getCommentById(commentId: number): Promise<CommentDTO | null> {
+  const row = await queryOne<CommentRow>(
+    `SELECT
+      c.id,
+      c.post_id,
+      c.user_id,
+      c.comment_text,
+      c.created_at,
+      u.full_name AS author_full_name,
+      u.username AS author_username,
+      u.profile_image AS author_profile_image
+    FROM comments c
+    JOIN users u ON u.id = c.user_id
+    WHERE c.id = $1`,
+    [commentId]
+  );
 
   return row ? mapCommentRow(row) : null;
 }

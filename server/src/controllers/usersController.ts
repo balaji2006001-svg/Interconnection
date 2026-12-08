@@ -1,5 +1,5 @@
 import { Request, Response } from 'express';
-import { db } from '../database/db';
+import { query, queryAll, queryOne } from '../database/db';
 import { emitToAll, getOnlineUserIds, getOnlineUsersList, isUserOnline } from '../socket/socketManager';
 import { listPosts } from '../services/postService';
 import { createNotification } from '../services/notificationService';
@@ -16,49 +16,47 @@ interface UserListRow {
   posts_count: number;
   followers_count: number;
   following_count: number;
-  is_following: number;
+  is_following: boolean;
 }
 
-export function listUsers(req: Request, res: Response): void {
+export async function listUsers(req: Request, res: Response): Promise<void> {
   const viewerId = req.user!.id;
-  const query = sanitizeText(req.query.q);
+  const searchQuery = sanitizeText(req.query.q);
 
   let rows: UserListRow[];
 
-  if (query) {
-    const likePattern = `%${query}%`;
-    rows = db
-      .prepare(
-        `SELECT
-          u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
-          (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS posts_count,
-          (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS followers_count,
-          (SELECT COUNT(*) FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-          EXISTS (
-            SELECT 1 FROM follows f3 WHERE f3.follower_id = ? AND f3.following_id = u.id
-          ) AS is_following
-        FROM users u
-        WHERE u.full_name LIKE ? COLLATE NOCASE OR u.username LIKE ? COLLATE NOCASE
-        ORDER BY u.full_name ASC
-        LIMIT 100`
-      )
-      .all(viewerId, likePattern, likePattern) as UserListRow[];
+  if (searchQuery) {
+    const likePattern = `%${searchQuery}%`;
+    rows = await queryAll<UserListRow>(
+      `SELECT
+        u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
+        (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
+        (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
+        (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
+        EXISTS (
+          SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
+        ) AS is_following
+      FROM users u
+      WHERE u.full_name ILIKE $2 OR u.username ILIKE $2
+      ORDER BY u.full_name ASC
+      LIMIT 100`,
+      [viewerId, likePattern]
+    );
   } else {
-    rows = db
-      .prepare(
-        `SELECT
-          u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
-          (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS posts_count,
-          (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS followers_count,
-          (SELECT COUNT(*) FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-          EXISTS (
-            SELECT 1 FROM follows f3 WHERE f3.follower_id = ? AND f3.following_id = u.id
-          ) AS is_following
-        FROM users u
-        ORDER BY u.created_at DESC
-        LIMIT 100`
-      )
-      .all(viewerId) as UserListRow[];
+    rows = await queryAll<UserListRow>(
+      `SELECT
+        u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
+        (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
+        (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
+        (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
+        EXISTS (
+          SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
+        ) AS is_following
+      FROM users u
+      ORDER BY u.created_at DESC
+      LIMIT 100`,
+      [viewerId]
+    );
   }
 
   const onlineSet = new Set(getOnlineUserIds());
@@ -69,9 +67,9 @@ export function listUsers(req: Request, res: Response): void {
     profile_image: row.profile_image,
     bio: row.bio,
     created_at: row.created_at,
-    posts_count: row.posts_count,
-    followers_count: row.followers_count,
-    following_count: row.following_count,
+    posts_count: Number(row.posts_count),
+    followers_count: Number(row.followers_count),
+    following_count: Number(row.following_count),
     is_following: Boolean(row.is_following),
     is_online: onlineSet.has(row.id),
   }));
@@ -79,39 +77,38 @@ export function listUsers(req: Request, res: Response): void {
   res.status(200).json({ users });
 }
 
-export function getOnlineUsers(_req: Request, res: Response): void {
-  const users = getOnlineUsersList();
+export async function getOnlineUsers(_req: Request, res: Response): Promise<void> {
+  const users = await getOnlineUsersList();
   res.status(200).json({ users });
 }
 
-export function getUserProfile(req: Request, res: Response): void {
+export async function getUserProfile(req: Request, res: Response): Promise<void> {
   const targetUserId = parsePositiveInt(req.params.id);
   if (!targetUserId) {
     res.status(400).json({ error: 'Invalid user ID.' });
     return;
   }
 
-  const row = db
-    .prepare(
-      `SELECT
-        u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
-        (SELECT COUNT(*) FROM posts p WHERE p.user_id = u.id) AS posts_count,
-        (SELECT COUNT(*) FROM follows f WHERE f.following_id = u.id) AS followers_count,
-        (SELECT COUNT(*) FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-        EXISTS (
-          SELECT 1 FROM follows f3 WHERE f3.follower_id = ? AND f3.following_id = u.id
-        ) AS is_following
-      FROM users u
-      WHERE u.id = ?`
-    )
-    .get(req.user!.id, targetUserId) as UserListRow | undefined;
+  const row = await queryOne<UserListRow>(
+    `SELECT
+      u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
+      (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
+      (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
+      (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
+      EXISTS (
+        SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
+      ) AS is_following
+    FROM users u
+    WHERE u.id = $2`,
+    [req.user!.id, targetUserId]
+  );
 
   if (!row) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
 
-  const posts = listPosts({
+  const posts = await listPosts({
     viewerId: req.user!.id,
     userId: targetUserId,
     limit: 50,
@@ -125,9 +122,9 @@ export function getUserProfile(req: Request, res: Response): void {
       profile_image: row.profile_image,
       bio: row.bio,
       created_at: row.created_at,
-      posts_count: row.posts_count,
-      followers_count: row.followers_count,
-      following_count: row.following_count,
+      posts_count: Number(row.posts_count),
+      followers_count: Number(row.followers_count),
+      following_count: Number(row.following_count),
       is_following: Boolean(row.is_following),
       is_online: isUserOnline(row.id),
     },
@@ -135,14 +132,13 @@ export function getUserProfile(req: Request, res: Response): void {
   });
 }
 
-export function updateProfile(req: Request, res: Response): void {
+export async function updateProfile(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const fullName =
     req.body.full_name !== undefined || req.body.fullName !== undefined
       ? sanitizeText(req.body.full_name ?? req.body.fullName)
       : user.full_name;
-  const bio =
-    req.body.bio !== undefined ? sanitizeText(req.body.bio) : user.bio;
+  const bio = req.body.bio !== undefined ? sanitizeText(req.body.bio) : user.bio;
 
   if (fullName.length < 2 || fullName.length > 60) {
     if (req.file) deleteUploadedFile(req.file.filename);
@@ -169,41 +165,49 @@ export function updateProfile(req: Request, res: Response): void {
     newProfileImage = null;
   }
 
-  db.prepare(
-    `UPDATE users SET full_name = ?, bio = ?, profile_image = ? WHERE id = ?`
-  ).run(fullName, bio, newProfileImage, user.id);
+  await query(`UPDATE users SET full_name = $1, bio = $2, profile_image = $3 WHERE id = $4`, [
+    fullName,
+    bio,
+    newProfileImage,
+    user.id,
+  ]);
 
-  if ((req.file || newProfileImage === null) && user.profile_image && user.profile_image !== newProfileImage) {
+  if (
+    (req.file || newProfileImage === null) &&
+    user.profile_image &&
+    user.profile_image !== newProfileImage
+  ) {
     deleteUploadedFile(user.profile_image);
   }
 
-  const updated = db
-    .prepare(
-      `SELECT id, full_name, username, email, profile_image, bio, created_at
-       FROM users WHERE id = ?`
-    )
-    .get(user.id) as {
-      id: number;
-      full_name: string;
-      username: string;
-      email: string;
-      profile_image: string | null;
-      bio: string;
-      created_at: string;
-    };
+  const updated = await queryOne<{
+    id: number;
+    full_name: string;
+    username: string;
+    email: string;
+    profile_image: string | null;
+    bio: string;
+    created_at: string;
+  }>(
+    `SELECT id, full_name, username, email, profile_image, bio, created_at
+     FROM users WHERE id = $1`,
+    [user.id]
+  );
 
-  emitToAll('user_profile_updated', {
-    id: updated.id,
-    full_name: updated.full_name,
-    username: updated.username,
-    profile_image: updated.profile_image,
-    bio: updated.bio,
-  });
+  if (updated) {
+    emitToAll('user_profile_updated', {
+      id: updated.id,
+      full_name: updated.full_name,
+      username: updated.username,
+      profile_image: updated.profile_image,
+      bio: updated.bio,
+    });
+  }
 
   res.status(200).json({ user: updated });
 }
 
-export function followUser(req: Request, res: Response): void {
+export async function followUser(req: Request, res: Response): Promise<void> {
   const targetId = parsePositiveInt(req.params.id);
   if (!targetId) {
     res.status(400).json({ error: 'Invalid user ID.' });
@@ -215,18 +219,23 @@ export function followUser(req: Request, res: Response): void {
     return;
   }
 
-  const targetExists = db.prepare(`SELECT id FROM users WHERE id = ?`).get(targetId);
+  const targetExists = await queryOne<{ id: number }>(`SELECT id FROM users WHERE id = $1`, [
+    targetId,
+  ]);
   if (!targetExists) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
 
-  const info = db
-    .prepare(`INSERT OR IGNORE INTO follows (follower_id, following_id) VALUES (?, ?)`)
-    .run(req.user!.id, targetId);
+  const info = await query(
+    `INSERT INTO follows (follower_id, following_id)
+     VALUES ($1, $2)
+     ON CONFLICT (follower_id, following_id) DO NOTHING`,
+    [req.user!.id, targetId]
+  );
 
-  if (info.changes > 0) {
-    createNotification({
+  if ((info.rowCount ?? 0) > 0) {
+    await createNotification({
       recipientId: targetId,
       senderId: req.user!.id,
       type: 'follow',
@@ -234,28 +243,30 @@ export function followUser(req: Request, res: Response): void {
     });
   }
 
-  const countRow = db
-    .prepare(`SELECT COUNT(*) AS count FROM follows WHERE following_id = ?`)
-    .get(targetId) as { count: number };
+  const countRow = await queryOne<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM follows WHERE following_id = $1`,
+    [targetId]
+  );
 
-  res.status(200).json({ following: true, followers_count: countRow.count });
+  res.status(200).json({ following: true, followers_count: countRow?.count ?? 0 });
 }
 
-export function unfollowUser(req: Request, res: Response): void {
+export async function unfollowUser(req: Request, res: Response): Promise<void> {
   const targetId = parsePositiveInt(req.params.id);
   if (!targetId) {
     res.status(400).json({ error: 'Invalid user ID.' });
     return;
   }
 
-  db.prepare(`DELETE FROM follows WHERE follower_id = ? AND following_id = ?`).run(
+  await query(`DELETE FROM follows WHERE follower_id = $1 AND following_id = $2`, [
     req.user!.id,
-    targetId
+    targetId,
+  ]);
+
+  const countRow = await queryOne<{ count: number }>(
+    `SELECT COUNT(*)::int AS count FROM follows WHERE following_id = $1`,
+    [targetId]
   );
 
-  const countRow = db
-    .prepare(`SELECT COUNT(*) AS count FROM follows WHERE following_id = ?`)
-    .get(targetId) as { count: number };
-
-  res.status(200).json({ following: false, followers_count: countRow.count });
+  res.status(200).json({ following: false, followers_count: countRow?.count ?? 0 });
 }

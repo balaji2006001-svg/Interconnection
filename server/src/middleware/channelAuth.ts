@@ -2,12 +2,11 @@ import { NextFunction, Request, Response } from 'express';
 import { getRawChannelById, getUserChannelRole } from '../services/channelService';
 import { parsePositiveInt } from '../utils/validation';
 
-/**
- * Enforces read privacy on channel routes.
- * For private channels, non-members receive 404 with zero metadata so guessing IDs
- * cannot reveal whether a private channel exists.
- */
-export function requireChannelReadAccess(req: Request, res: Response, next: NextFunction): void {
+export async function requireChannelReadAccess(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const user = req.user;
   if (!user) {
     res.status(401).json({ error: 'Authentication required.' });
@@ -20,13 +19,13 @@ export function requireChannelReadAccess(req: Request, res: Response, next: Next
     return;
   }
 
-  const channel = getRawChannelById(channelId);
+  const channel = await getRawChannelById(channelId);
   if (!channel) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const role = getUserChannelRole(channelId, user.id);
+  const role = await getUserChannelRole(channelId, user.id);
   if (channel.visibility === 'private' && !role) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
@@ -37,10 +36,11 @@ export function requireChannelReadAccess(req: Request, res: Response, next: Next
   next();
 }
 
-/**
- * Enforces membership for write operations (posting messages, uploading channel media).
- */
-export function requireChannelMember(req: Request, res: Response, next: NextFunction): void {
+export async function requireChannelMember(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const user = req.user;
   if (!user) {
     res.status(401).json({ error: 'Authentication required.' });
@@ -53,13 +53,13 @@ export function requireChannelMember(req: Request, res: Response, next: NextFunc
     return;
   }
 
-  const channel = getRawChannelById(channelId);
+  const channel = await getRawChannelById(channelId);
   if (!channel) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const role = getUserChannelRole(channelId, user.id);
+  const role = await getUserChannelRole(channelId, user.id);
   if (!role) {
     if (channel.visibility === 'private') {
       res.status(404).json({ error: 'Channel not found.' });
@@ -74,10 +74,11 @@ export function requireChannelMember(req: Request, res: Response, next: NextFunc
   next();
 }
 
-/**
- * Enforces channel owner or admin privileges (reviewing join requests).
- */
-export function requireChannelOwnerOrAdmin(req: Request, res: Response, next: NextFunction): void {
+export async function requireChannelOwnerOrAdmin(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const user = req.user;
   if (!user) {
     res.status(401).json({ error: 'Authentication required.' });
@@ -90,13 +91,13 @@ export function requireChannelOwnerOrAdmin(req: Request, res: Response, next: Ne
     return;
   }
 
-  const channel = getRawChannelById(channelId);
+  const channel = await getRawChannelById(channelId);
   if (!channel) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const role = getUserChannelRole(channelId, user.id);
+  const role = await getUserChannelRole(channelId, user.id);
   if (channel.visibility === 'private' && !role) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
@@ -112,10 +113,11 @@ export function requireChannelOwnerOrAdmin(req: Request, res: Response, next: Ne
   next();
 }
 
-/**
- * Enforces channel owner privileges (removing members, changing password, regenerating code, deleting channel).
- */
-export function requireChannelOwner(req: Request, res: Response, next: NextFunction): void {
+export async function requireChannelOwner(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const user = req.user;
   if (!user) {
     res.status(401).json({ error: 'Authentication required.' });
@@ -128,13 +130,13 @@ export function requireChannelOwner(req: Request, res: Response, next: NextFunct
     return;
   }
 
-  const channel = getRawChannelById(channelId);
+  const channel = await getRawChannelById(channelId);
   if (!channel) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const role = getUserChannelRole(channelId, user.id);
+  const role = await getUserChannelRole(channelId, user.id);
   if (channel.visibility === 'private' && !role) {
     res.status(404).json({ error: 'Channel not found.' });
     return;

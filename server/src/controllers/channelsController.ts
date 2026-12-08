@@ -3,7 +3,7 @@ import path from 'path';
 import bcrypt from 'bcrypt';
 import { Request, Response } from 'express';
 import { PRIVATE_CHANNEL_UPLOADS_DIR } from '../config/env';
-import { db, generateUniqueChannelCode } from '../database/db';
+import { generateUniqueChannelCode, query, queryOne, withTransaction } from '../database/db';
 import { deleteChannelMediaFile, verifyImageMagicBytes } from '../middleware/upload';
 import {
   getChannelAdminUserIds,
@@ -33,51 +33,49 @@ const JOIN_RATE_LIMIT_MAX_FAILED = 5;
 const JOIN_RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const REJECTION_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
-function parseSqliteUtcMs(dateStr: string | null | undefined): number {
-  if (!dateStr) return 0;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(dateStr)) {
-    return Date.parse(dateStr.replace(' ', 'T') + 'Z');
-  }
-  return Date.parse(dateStr);
+function parseDbTimestampMs(val: Date | string | null | undefined): number {
+  if (!val) return 0;
+  if (val instanceof Date) return val.getTime();
+  return Date.parse(val);
 }
 
-function toSqliteUtc(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
-}
-
-function recordFailedJoinAttempt(userId: number): { locked: boolean; retryAfterSeconds: number } {
+async function recordFailedJoinAttempt(
+  userId: number
+): Promise<{ locked: boolean; retryAfterSeconds: number }> {
   const now = Date.now();
-  const row = db
-    .prepare(`SELECT * FROM channel_join_attempts WHERE user_id = ?`)
-    .get(userId) as
-    | {
-        user_id: number;
-        failed_count: number;
-        window_started_at: string;
-        locked_until: string | null;
-      }
-    | undefined;
+  const row = await queryOne<{
+    user_id: number;
+    failed_count: number;
+    window_started_at: Date | string;
+    locked_until: Date | string | null;
+  }>(`SELECT * FROM channel_join_attempts WHERE user_id = $1`, [userId]);
 
   if (!row) {
-    db.prepare(
+    await query(
       `INSERT INTO channel_join_attempts (user_id, failed_count, window_started_at, locked_until)
-       VALUES (?, 1, ?, NULL)`
-    ).run(userId, toSqliteUtc(now));
+       VALUES ($1, 1, $2, NULL)`,
+      [userId, new Date(now).toISOString()]
+    );
     return { locked: false, retryAfterSeconds: 0 };
   }
 
-  const windowStartMs = parseSqliteUtcMs(row.window_started_at);
+  const windowStartMs = parseDbTimestampMs(row.window_started_at);
   const withinWindow = windowStartMs > 0 && now - windowStartMs < JOIN_RATE_LIMIT_WINDOW_MS;
   const nextCount = withinWindow ? row.failed_count + 1 : 1;
-  const nextWindowStart = withinWindow ? row.window_started_at : toSqliteUtc(now);
+  const nextWindowStart = withinWindow
+    ? new Date(windowStartMs).toISOString()
+    : new Date(now).toISOString();
   const lockedUntil =
-    nextCount >= JOIN_RATE_LIMIT_MAX_FAILED ? toSqliteUtc(now + JOIN_RATE_LIMIT_WINDOW_MS) : null;
+    nextCount >= JOIN_RATE_LIMIT_MAX_FAILED
+      ? new Date(now + JOIN_RATE_LIMIT_WINDOW_MS).toISOString()
+      : null;
 
-  db.prepare(
+  await query(
     `UPDATE channel_join_attempts
-     SET failed_count = ?, window_started_at = ?, locked_until = ?
-     WHERE user_id = ?`
-  ).run(nextCount, nextWindowStart, lockedUntil, userId);
+     SET failed_count = $1, window_started_at = $2, locked_until = $3
+     WHERE user_id = $4`,
+    [nextCount, nextWindowStart, lockedUntil, userId]
+  );
 
   return {
     locked: Boolean(lockedUntil),
@@ -85,10 +83,10 @@ function recordFailedJoinAttempt(userId: number): { locked: boolean; retryAfterS
   };
 }
 
-export function getChannels(req: Request, res: Response): void {
+export async function getChannels(req: Request, res: Response): Promise<void> {
   const viewerId = req.user!.id;
-  const query = sanitizeText(req.query.q);
-  const channels = listVisibleChannels(viewerId, query);
+  const searchQuery = sanitizeText(req.query.q);
+  const channels = await listVisibleChannels(viewerId, searchQuery);
   res.status(200).json({ channels });
 }
 
@@ -115,9 +113,7 @@ export async function createChannel(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  let channelCode: string | null = null;
   let passwordHash: string | null = null;
-
   if (visibility === 'private') {
     if (password.length < 6 || password.length > 128) {
       res.status(400).json({
@@ -126,30 +122,29 @@ export async function createChannel(req: Request, res: Response): Promise<void> 
       return;
     }
     passwordHash = await bcrypt.hash(password, BCRYPT_ROUNDS);
-    channelCode = generateUniqueChannelCode();
   }
 
-  const createTx = db.transaction(() => {
-    const result = db
-      .prepare(
-        `INSERT INTO channels (name, description, visibility, channel_code, password_hash, owner_id)
-         VALUES (?, ?, ?, ?, ?, ?)`
-      )
-      .run(name, description, visibility, channelCode, passwordHash, user.id);
+  const channelId = await withTransaction(async (client) => {
+    const channelCode = visibility === 'private' ? await generateUniqueChannelCode(client) : null;
+    const inserted = await client.query<{ id: number }>(
+      `INSERT INTO channels (name, description, visibility, channel_code, password_hash, owner_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id`,
+      [name, description, visibility, channelCode, passwordHash, user.id]
+    );
 
-    const channelId = Number(result.lastInsertRowid);
-    db.prepare(
+    const newId = inserted.rows[0].id;
+    await client.query(
       `INSERT INTO channel_members (channel_id, user_id, role)
-       VALUES (?, ?, 'owner')`
-    ).run(channelId, user.id);
+       VALUES ($1, $2, 'owner')`,
+      [newId, user.id]
+    );
 
-    return channelId;
+    return newId;
   });
 
-  const channelId = createTx();
-  const channel = getChannelDTOForUser(channelId, user.id);
+  const channel = await getChannelDTOForUser(channelId, user.id);
 
-  // Only broadcast public channels globally; private channels are never broadcast globally
   if (visibility === 'public' && channel) {
     emitToAll('public_channel_created', {
       channel: { ...channel, is_member: false, my_role: null, channel_code: null },
@@ -159,23 +154,24 @@ export async function createChannel(req: Request, res: Response): Promise<void> 
   res.status(201).json({ channel });
 }
 
-export function getChannelDetails(req: Request, res: Response): void {
+export async function getChannelDetails(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const channelId = req.channel!.id;
 
-  const channel = getChannelDTOForUser(channelId, user.id);
+  const channel = await getChannelDTOForUser(channelId, user.id);
   if (!channel) {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const members = listChannelMembers(channelId);
-  const onlineInfo = getChannelOnlineInfo(channelId);
-  const messages = listChannelMessages(channelId);
-  const joinRequests =
+  const [members, onlineInfo, messages, joinRequests] = await Promise.all([
+    listChannelMembers(channelId),
+    getChannelOnlineInfo(channelId),
+    listChannelMessages(channelId),
     req.channelRole === 'owner' || req.channelRole === 'admin'
       ? listPendingJoinRequests(channelId)
-      : [];
+      : Promise.resolve([]),
+  ]);
 
   res.status(200).json({
     channel,
@@ -216,7 +212,7 @@ export async function updateChannel(req: Request, res: Response): Promise<void> 
   let nextHash = channel.password_hash;
 
   if (rawVisibility === 'private') {
-    if (!nextCode) nextCode = generateUniqueChannelCode();
+    if (!nextCode) nextCode = await generateUniqueChannelCode();
     if (!nextHash && typeof req.body.password === 'string' && req.body.password.length >= 6) {
       nextHash = await bcrypt.hash(req.body.password, BCRYPT_ROUNDS);
     }
@@ -225,18 +221,19 @@ export async function updateChannel(req: Request, res: Response): Promise<void> 
     nextHash = null;
   }
 
-  db.prepare(
-    `UPDATE channels SET name = ?, description = ?, visibility = ?, channel_code = ?, password_hash = ? WHERE id = ?`
-  ).run(name, description, rawVisibility, nextCode, nextHash, channel.id);
+  await query(
+    `UPDATE channels SET name = $1, description = $2, visibility = $3, channel_code = $4, password_hash = $5 WHERE id = $6`,
+    [name, description, rawVisibility, nextCode, nextHash, channel.id]
+  );
 
-  const updated = getChannelDTOForUser(channel.id, req.user!.id);
+  const updated = await getChannelDTOForUser(channel.id, req.user!.id);
   emitToChannel(channel.id, 'channel_updated', { channel: updated });
   res.status(200).json({ channel: updated });
 }
 
-export function deleteChannel(req: Request, res: Response): void {
+export async function deleteChannel(req: Request, res: Response): Promise<void> {
   const channelId = req.channel!.id;
-  db.prepare(`DELETE FROM channels WHERE id = ?`).run(channelId);
+  await query(`DELETE FROM channels WHERE id = $1`, [channelId]);
 
   const mediaDir = path.join(PRIVATE_CHANNEL_UPLOADS_DIR, String(channelId));
   if (mediaDir.startsWith(PRIVATE_CHANNEL_UPLOADS_DIR + path.sep) && fs.existsSync(mediaDir)) {
@@ -251,7 +248,7 @@ export function deleteChannel(req: Request, res: Response): void {
   res.status(200).json({ message: 'Channel deleted.' });
 }
 
-export function joinPublicChannel(req: Request, res: Response): void {
+export async function joinPublicChannel(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const channelId = parsePositiveInt(req.params.id);
   if (!channelId) {
@@ -259,28 +256,33 @@ export function joinPublicChannel(req: Request, res: Response): void {
     return;
   }
 
-  const channel = getRawChannelById(channelId);
+  const channel = await getRawChannelById(channelId);
   if (!channel || channel.visibility === 'private') {
     res.status(404).json({ error: 'Channel not found.' });
     return;
   }
 
-  const blocked = db
-    .prepare(`SELECT 1 FROM channel_blocks WHERE channel_id = ? AND user_id = ?`)
-    .get(channelId, user.id);
+  const blocked = await queryOne(
+    `SELECT 1 FROM channel_blocks WHERE channel_id = $1 AND user_id = $2`,
+    [channelId, user.id]
+  );
   if (blocked) {
     res.status(403).json({ error: 'You cannot join this channel.' });
     return;
   }
 
-  db.prepare(
-    `INSERT OR IGNORE INTO channel_members (channel_id, user_id, role)
-     VALUES (?, ?, 'member')`
-  ).run(channelId, user.id);
+  await query(
+    `INSERT INTO channel_members (channel_id, user_id, role)
+     VALUES ($1, $2, 'member')
+     ON CONFLICT (channel_id, user_id) DO NOTHING`,
+    [channelId, user.id]
+  );
 
-  const dto = getChannelDTOForUser(channelId, user.id);
-  const members = listChannelMembers(channelId);
-  const onlineInfo = getChannelOnlineInfo(channelId);
+  const [dto, members, onlineInfo] = await Promise.all([
+    getChannelDTOForUser(channelId, user.id),
+    listChannelMembers(channelId),
+    getChannelOnlineInfo(channelId),
+  ]);
 
   emitToChannel(channelId, 'channel_members_updated', {
     channelId,
@@ -301,20 +303,15 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
     return;
   }
 
-  // Enforce per-user rate limit (max 5 wrong attempts per 15 minutes)
-  const attemptRow = db
-    .prepare(`SELECT * FROM channel_join_attempts WHERE user_id = ?`)
-    .get(user.id) as
-    | {
-        user_id: number;
-        failed_count: number;
-        window_started_at: string;
-        locked_until: string | null;
-      }
-    | undefined;
+  const attemptRow = await queryOne<{
+    user_id: number;
+    failed_count: number;
+    window_started_at: Date | string;
+    locked_until: Date | string | null;
+  }>(`SELECT * FROM channel_join_attempts WHERE user_id = $1`, [user.id]);
 
   if (attemptRow?.locked_until) {
-    const lockedUntilMs = parseSqliteUtcMs(attemptRow.locked_until);
+    const lockedUntilMs = parseDbTimestampMs(attemptRow.locked_until);
     const now = Date.now();
     if (lockedUntilMs > now) {
       const waitMin = Math.max(1, Math.ceil((lockedUntilMs - now) / 60000));
@@ -326,17 +323,15 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
     }
   }
 
-  const channel = db
-    .prepare(
-      `SELECT id, name, description, visibility, channel_code, password_hash, owner_id, created_at
-       FROM channels
-       WHERE channel_code = ? AND visibility = 'private'`
-    )
-    .get(channelCode) as ChannelRecord | undefined;
+  const channel = await queryOne<ChannelRecord>(
+    `SELECT id, name, description, visibility, channel_code, password_hash, owner_id, created_at
+     FROM channels
+     WHERE channel_code = $1 AND visibility = 'private'`,
+    [channelCode]
+  );
 
-  // Never call bcrypt.compare with null/empty password_hash; always return generic error
   if (!channel || !channel.password_hash) {
-    const rate = recordFailedJoinAttempt(user.id);
+    const rate = await recordFailedJoinAttempt(user.id);
     if (rate.locked) {
       res.status(429).json({
         error: 'Too many wrong join attempts. Please wait 15 minutes before trying again.',
@@ -350,7 +345,7 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
 
   const passwordValid = await bcrypt.compare(password, channel.password_hash);
   if (!passwordValid) {
-    const rate = recordFailedJoinAttempt(user.id);
+    const rate = await recordFailedJoinAttempt(user.id);
     if (rate.locked) {
       res.status(429).json({
         error: 'Too many wrong join attempts. Please wait 15 minutes before trying again.',
@@ -362,49 +357,43 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
     return;
   }
 
-  // Valid credentials — clear failed attempt counter
-  db.prepare(`DELETE FROM channel_join_attempts WHERE user_id = ?`).run(user.id);
+  await query(`DELETE FROM channel_join_attempts WHERE user_id = $1`, [user.id]);
 
-  // Prevent requests from existing members
-  const existingRole = getUserChannelRole(channel.id, user.id);
+  const existingRole = await getUserChannelRole(channel.id, user.id);
   if (existingRole) {
     res.status(409).json({ error: 'You are already a member of this channel.' });
     return;
   }
 
-  // Prevent requests from removed or blocked users
-  const blocked = db
-    .prepare(`SELECT 1 FROM channel_blocks WHERE channel_id = ? AND user_id = ?`)
-    .get(channel.id, user.id);
+  const blocked = await queryOne(
+    `SELECT 1 FROM channel_blocks WHERE channel_id = $1 AND user_id = $2`,
+    [channel.id, user.id]
+  );
   if (blocked) {
     res.status(403).json({ error: 'You are not allowed to request access to this channel.' });
     return;
   }
 
-  // Prevent duplicate pending requests
-  const existingPending = db
-    .prepare(
-      `SELECT id FROM channel_join_requests
-       WHERE channel_id = ? AND user_id = ? AND status = 'pending'`
-    )
-    .get(channel.id, user.id);
+  const existingPending = await queryOne<{ id: number }>(
+    `SELECT id FROM channel_join_requests
+     WHERE channel_id = $1 AND user_id = $2 AND status = 'pending'`,
+    [channel.id, user.id]
+  );
   if (existingPending) {
     res.status(409).json({ error: 'You already have a pending request for this channel.' });
     return;
   }
 
-  // Enforce 24-hour cooldown after rejection
-  const lastRejected = db
-    .prepare(
-      `SELECT reviewed_at FROM channel_join_requests
-       WHERE channel_id = ? AND user_id = ? AND status = 'rejected'
-       ORDER BY reviewed_at DESC, id DESC
-       LIMIT 1`
-    )
-    .get(channel.id, user.id) as { reviewed_at: string | null } | undefined;
+  const lastRejected = await queryOne<{ reviewed_at: Date | string | null }>(
+    `SELECT reviewed_at FROM channel_join_requests
+     WHERE channel_id = $1 AND user_id = $2 AND status = 'rejected'
+     ORDER BY reviewed_at DESC, id DESC
+     LIMIT 1`,
+    [channel.id, user.id]
+  );
 
   if (lastRejected?.reviewed_at) {
-    const rejectedAtMs = parseSqliteUtcMs(lastRejected.reviewed_at);
+    const rejectedAtMs = parseDbTimestampMs(lastRejected.reviewed_at);
     const now = Date.now();
     if (rejectedAtMs > 0 && now - rejectedAtMs < REJECTION_COOLDOWN_MS) {
       const hoursLeft = Math.max(
@@ -418,25 +407,20 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
     }
   }
 
-  const insertResult = db
-    .prepare(
-      `INSERT INTO channel_join_requests (channel_id, user_id, status)
-       VALUES (?, ?, 'pending')`
-    )
-    .run(channel.id, user.id);
+  const createdRequest = await queryOne<{
+    id: number;
+    status: 'pending';
+    created_at: string;
+  }>(
+    `INSERT INTO channel_join_requests (channel_id, user_id, status)
+     VALUES ($1, $2, 'pending')
+     RETURNING id, status, created_at`,
+    [channel.id, user.id]
+  );
 
-  const createdRequest = db
-    .prepare(`SELECT id, status, created_at FROM channel_join_requests WHERE id = ?`)
-    .get(insertResult.lastInsertRowid) as {
-      id: number;
-      status: 'pending';
-      created_at: string;
-    };
-
-  // Notify channel owner and admins
-  const adminIds = getChannelAdminUserIds(channel.id);
+  const adminIds = await getChannelAdminUserIds(channel.id);
   for (const adminId of adminIds) {
-    createNotification({
+    await createNotification({
       recipientId: adminId,
       senderId: user.id,
       type: 'channel_join_request',
@@ -449,33 +433,36 @@ export async function requestJoinPrivateChannel(req: Request, res: Response): Pr
   res.status(201).json({
     message: 'Request sent, waiting for admin approval',
     request: {
-      id: createdRequest.id,
+      id: createdRequest!.id,
       channel_id: null,
       channel_name: null,
-      status: createdRequest.status,
-      created_at: createdRequest.created_at,
+      status: createdRequest!.status,
+      created_at: createdRequest!.created_at,
       reviewed_at: null,
     },
   });
 }
 
-export function getMyJoinRequests(req: Request, res: Response): void {
-  const requests = listUserJoinRequests(req.user!.id);
+export async function getMyJoinRequests(req: Request, res: Response): Promise<void> {
+  const requests = await listUserJoinRequests(req.user!.id);
   res.status(200).json({ requests });
 }
 
-export function cancelMyJoinRequest(req: Request, res: Response): void {
+export async function cancelMyJoinRequest(req: Request, res: Response): Promise<void> {
   const requestId = parsePositiveInt(req.params.requestId);
   if (!requestId) {
     res.status(400).json({ error: 'Invalid request ID.' });
     return;
   }
 
-  const existing = db
-    .prepare(`SELECT id, channel_id, user_id, status FROM channel_join_requests WHERE id = ?`)
-    .get(requestId) as
-    | { id: number; channel_id: number; user_id: number; status: string }
-    | undefined;
+  const existing = await queryOne<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    status: string;
+  }>(`SELECT id, channel_id, user_id, status FROM channel_join_requests WHERE id = $1`, [
+    requestId,
+  ]);
 
   if (!existing || existing.user_id !== req.user!.id) {
     res.status(404).json({ error: 'Join request not found.' });
@@ -487,7 +474,7 @@ export function cancelMyJoinRequest(req: Request, res: Response): void {
     return;
   }
 
-  db.prepare(`UPDATE channel_join_requests SET status = 'cancelled' WHERE id = ?`).run(requestId);
+  await query(`UPDATE channel_join_requests SET status = 'cancelled' WHERE id = $1`, [requestId]);
   emitToChannel(existing.channel_id, 'channel_requests_updated', {
     channelId: existing.channel_id,
   });
@@ -495,12 +482,12 @@ export function cancelMyJoinRequest(req: Request, res: Response): void {
   res.status(200).json({ message: 'Join request cancelled.' });
 }
 
-export function getChannelJoinRequests(req: Request, res: Response): void {
-  const requests = listPendingJoinRequests(req.channel!.id);
+export async function getChannelJoinRequests(req: Request, res: Response): Promise<void> {
+  const requests = await listPendingJoinRequests(req.channel!.id);
   res.status(200).json({ requests });
 }
 
-export function approveChannelJoinRequest(req: Request, res: Response): void {
+export async function approveChannelJoinRequest(req: Request, res: Response): Promise<void> {
   const channel = req.channel!;
   const reviewer = req.user!;
   const requestId = parsePositiveInt(req.params.requestId);
@@ -510,15 +497,17 @@ export function approveChannelJoinRequest(req: Request, res: Response): void {
     return;
   }
 
-  const joinReq = db
-    .prepare(
-      `SELECT id, channel_id, user_id, status
-       FROM channel_join_requests
-       WHERE id = ? AND channel_id = ?`
-    )
-    .get(requestId, channel.id) as
-    | { id: number; channel_id: number; user_id: number; status: string }
-    | undefined;
+  const joinReq = await queryOne<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    status: string;
+  }>(
+    `SELECT id, channel_id, user_id, status
+     FROM channel_join_requests
+     WHERE id = $1 AND channel_id = $2`,
+    [requestId, channel.id]
+  );
 
   if (!joinReq) {
     res.status(404).json({ error: 'Join request not found.' });
@@ -530,31 +519,34 @@ export function approveChannelJoinRequest(req: Request, res: Response): void {
     return;
   }
 
-  const approveTx = db.transaction(() => {
-    db.prepare(
-      `INSERT OR IGNORE INTO channel_members (channel_id, user_id, role)
-       VALUES (?, ?, 'member')`
-    ).run(channel.id, joinReq.user_id);
+  await withTransaction(async (client) => {
+    await client.query(
+      `INSERT INTO channel_members (channel_id, user_id, role)
+       VALUES ($1, $2, 'member')
+       ON CONFLICT (channel_id, user_id) DO NOTHING`,
+      [channel.id, joinReq.user_id]
+    );
 
-    db.prepare(
+    await client.query(
       `UPDATE channel_join_requests
-       SET status = 'approved', reviewed_by = ?, reviewed_at = datetime('now')
-       WHERE id = ?`
-    ).run(reviewer.id, requestId);
+       SET status = 'approved', reviewed_by = $1, reviewed_at = NOW()
+       WHERE id = $2`,
+      [reviewer.id, requestId]
+    );
   });
 
-  approveTx();
-
-  createNotification({
+  await createNotification({
     recipientId: joinReq.user_id,
     senderId: reviewer.id,
     type: 'channel_join_approved',
     channelId: channel.id,
   });
 
-  const members = listChannelMembers(channel.id);
-  const onlineInfo = getChannelOnlineInfo(channel.id);
-  const requests = listPendingJoinRequests(channel.id);
+  const [members, onlineInfo, requests] = await Promise.all([
+    listChannelMembers(channel.id),
+    getChannelOnlineInfo(channel.id),
+    listPendingJoinRequests(channel.id),
+  ]);
 
   emitToChannel(channel.id, 'channel_members_updated', {
     channelId: channel.id,
@@ -575,7 +567,7 @@ export function approveChannelJoinRequest(req: Request, res: Response): void {
   });
 }
 
-export function rejectChannelJoinRequest(req: Request, res: Response): void {
+export async function rejectChannelJoinRequest(req: Request, res: Response): Promise<void> {
   const channel = req.channel!;
   const reviewer = req.user!;
   const requestId = parsePositiveInt(req.params.requestId);
@@ -585,15 +577,17 @@ export function rejectChannelJoinRequest(req: Request, res: Response): void {
     return;
   }
 
-  const joinReq = db
-    .prepare(
-      `SELECT id, channel_id, user_id, status
-       FROM channel_join_requests
-       WHERE id = ? AND channel_id = ?`
-    )
-    .get(requestId, channel.id) as
-    | { id: number; channel_id: number; user_id: number; status: string }
-    | undefined;
+  const joinReq = await queryOne<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    status: string;
+  }>(
+    `SELECT id, channel_id, user_id, status
+     FROM channel_join_requests
+     WHERE id = $1 AND channel_id = $2`,
+    [requestId, channel.id]
+  );
 
   if (!joinReq) {
     res.status(404).json({ error: 'Join request not found.' });
@@ -605,21 +599,21 @@ export function rejectChannelJoinRequest(req: Request, res: Response): void {
     return;
   }
 
-  db.prepare(
+  await query(
     `UPDATE channel_join_requests
-     SET status = 'rejected', reviewed_by = ?, reviewed_at = datetime('now')
-     WHERE id = ?`
-  ).run(reviewer.id, requestId);
+     SET status = 'rejected', reviewed_by = $1, reviewed_at = NOW()
+     WHERE id = $2`,
+    [reviewer.id, requestId]
+  );
 
-  // Do not attach private channelId on rejection notification so non-member receives zero metadata
-  createNotification({
+  await createNotification({
     recipientId: joinReq.user_id,
     senderId: reviewer.id,
     type: 'channel_join_rejected',
     channelId: null,
   });
 
-  const requests = listPendingJoinRequests(channel.id);
+  const requests = await listPendingJoinRequests(channel.id);
   emitToChannel(channel.id, 'channel_requests_updated', { channelId: channel.id });
   emitToUser(joinReq.user_id, 'channel_request_resolved', {
     channelId: null,
@@ -654,24 +648,24 @@ export async function changeChannelPassword(req: Request, res: Response): Promis
   }
 
   const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-  db.prepare(`UPDATE channels SET password_hash = ? WHERE id = ?`).run(newHash, channel.id);
+  await query(`UPDATE channels SET password_hash = $1 WHERE id = $2`, [newHash, channel.id]);
 
-  const updated = getChannelDTOForUser(channel.id, req.user!.id);
+  const updated = await getChannelDTOForUser(channel.id, req.user!.id);
   emitToChannel(channel.id, 'channel_updated', { channel: updated });
   res.status(200).json({ message: 'Channel password updated.', channel: updated });
 }
 
-export function regenerateChannelCode(req: Request, res: Response): void {
+export async function regenerateChannelCode(req: Request, res: Response): Promise<void> {
   const channel = req.channel!;
   if (channel.visibility !== 'private') {
     res.status(400).json({ error: 'Only private channels have a Channel Code.' });
     return;
   }
 
-  const newCode = generateUniqueChannelCode();
-  db.prepare(`UPDATE channels SET channel_code = ? WHERE id = ?`).run(newCode, channel.id);
+  const newCode = await generateUniqueChannelCode();
+  await query(`UPDATE channels SET channel_code = $1 WHERE id = $2`, [newCode, channel.id]);
 
-  const updated = getChannelDTOForUser(channel.id, req.user!.id);
+  const updated = await getChannelDTOForUser(channel.id, req.user!.id);
   emitToChannel(channel.id, 'channel_updated', { channel: updated });
   res.status(200).json({
     message: 'Channel code regenerated. The old code will no longer work.',
@@ -680,7 +674,7 @@ export function regenerateChannelCode(req: Request, res: Response): void {
   });
 }
 
-export function leaveChannel(req: Request, res: Response): void {
+export async function leaveChannel(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const channel = req.channel!;
 
@@ -689,15 +683,17 @@ export function leaveChannel(req: Request, res: Response): void {
     return;
   }
 
-  db.prepare(`DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?`).run(
+  await query(`DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2`, [
     channel.id,
-    user.id
-  );
+    user.id,
+  ]);
 
   evictUserFromChannelRoom(channel.id, user.id);
 
-  const members = listChannelMembers(channel.id);
-  const onlineInfo = getChannelOnlineInfo(channel.id);
+  const [members, onlineInfo] = await Promise.all([
+    listChannelMembers(channel.id),
+    getChannelOnlineInfo(channel.id),
+  ]);
   emitToChannel(channel.id, 'channel_members_updated', {
     channelId: channel.id,
     members,
@@ -707,10 +703,12 @@ export function leaveChannel(req: Request, res: Response): void {
   res.status(200).json({ message: 'Left channel.' });
 }
 
-export function getChannelMembers(req: Request, res: Response): void {
+export async function getChannelMembers(req: Request, res: Response): Promise<void> {
   const channelId = req.channel!.id;
-  const members = listChannelMembers(channelId);
-  const onlineInfo = getChannelOnlineInfo(channelId);
+  const [members, onlineInfo] = await Promise.all([
+    listChannelMembers(channelId),
+    getChannelOnlineInfo(channelId),
+  ]);
   res.status(200).json({
     members,
     online_count: onlineInfo.online_count,
@@ -718,7 +716,7 @@ export function getChannelMembers(req: Request, res: Response): void {
   });
 }
 
-export function removeChannelMember(req: Request, res: Response): void {
+export async function removeChannelMember(req: Request, res: Response): Promise<void> {
   const channel = req.channel!;
   const targetUserId = parsePositiveInt(req.params.userId);
   if (!targetUserId) {
@@ -731,29 +729,34 @@ export function removeChannelMember(req: Request, res: Response): void {
     return;
   }
 
-  const removeTx = db.transaction(() => {
-    const info = db
-      .prepare(`DELETE FROM channel_members WHERE channel_id = ? AND user_id = ?`)
-      .run(channel.id, targetUserId);
-    if (info.changes === 0) return false;
+  const removed = await withTransaction(async (client) => {
+    const info = await client.query(
+      `DELETE FROM channel_members WHERE channel_id = $1 AND user_id = $2`,
+      [channel.id, targetUserId]
+    );
+    if ((info.rowCount ?? 0) === 0) return false;
 
-    db.prepare(
-      `INSERT OR IGNORE INTO channel_blocks (channel_id, user_id, blocked_by, reason)
-       VALUES (?, ?, ?, 'removed')`
-    ).run(channel.id, targetUserId, req.user!.id);
+    await client.query(
+      `INSERT INTO channel_blocks (channel_id, user_id, blocked_by, reason)
+       VALUES ($1, $2, $3, 'removed')
+       ON CONFLICT (channel_id, user_id) DO NOTHING`,
+      [channel.id, targetUserId, req.user!.id]
+    );
 
     return true;
   });
 
-  if (!removeTx()) {
+  if (!removed) {
     res.status(404).json({ error: 'Member not found in this channel.' });
     return;
   }
 
   evictUserFromChannelRoom(channel.id, targetUserId);
 
-  const members = listChannelMembers(channel.id);
-  const onlineInfo = getChannelOnlineInfo(channel.id);
+  const [members, onlineInfo] = await Promise.all([
+    listChannelMembers(channel.id),
+    getChannelOnlineInfo(channel.id),
+  ]);
   emitToChannel(channel.id, 'channel_members_updated', {
     channelId: channel.id,
     members,
@@ -763,17 +766,17 @@ export function removeChannelMember(req: Request, res: Response): void {
   res.status(200).json({ message: 'Member removed.', members, online_count: onlineInfo.online_count });
 }
 
-export function getChannelOnlineStatus(req: Request, res: Response): void {
-  const onlineInfo = getChannelOnlineInfo(req.channel!.id);
+export async function getChannelOnlineStatus(req: Request, res: Response): Promise<void> {
+  const onlineInfo = await getChannelOnlineInfo(req.channel!.id);
   res.status(200).json(onlineInfo);
 }
 
-export function getChannelMessages(req: Request, res: Response): void {
-  const messages = listChannelMessages(req.channel!.id);
+export async function getChannelMessages(req: Request, res: Response): Promise<void> {
+  const messages = await listChannelMessages(req.channel!.id);
   res.status(200).json({ messages });
 }
 
-export function postChannelMessage(req: Request, res: Response): void {
+export async function postChannelMessage(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const channel = req.channel!;
   const content = sanitizeText(req.body.content);
@@ -799,14 +802,14 @@ export function postChannelMessage(req: Request, res: Response): void {
     return;
   }
 
-  const result = db
-    .prepare(
-      `INSERT INTO channel_messages (channel_id, user_id, content, media_path)
-       VALUES (?, ?, ?, ?)`
-    )
-    .run(channel.id, user.id, content, mediaPath);
+  const inserted = await queryOne<{ id: number }>(
+    `INSERT INTO channel_messages (channel_id, user_id, content, media_path)
+     VALUES ($1, $2, $3, $4)
+     RETURNING id`,
+    [channel.id, user.id, content, mediaPath]
+  );
 
-  const message = getChannelMessageById(Number(result.lastInsertRowid));
+  const message = inserted ? await getChannelMessageById(inserted.id) : null;
   if (!message) {
     res.status(500).json({ error: 'Failed to load created message.' });
     return;
@@ -816,7 +819,7 @@ export function postChannelMessage(req: Request, res: Response): void {
   res.status(201).json({ message });
 }
 
-export function deleteChannelMessage(req: Request, res: Response): void {
+export async function deleteChannelMessage(req: Request, res: Response): Promise<void> {
   const user = req.user!;
   const channel = req.channel!;
   const messageId = parsePositiveInt(req.params.messageId);
@@ -826,24 +829,23 @@ export function deleteChannelMessage(req: Request, res: Response): void {
     return;
   }
 
-  const existing = db
-    .prepare(`SELECT id, user_id, media_path FROM channel_messages WHERE id = ? AND channel_id = ?`)
-    .get(messageId, channel.id) as
-    | { id: number; user_id: number; media_path: string | null }
-    | undefined;
+  const existing = await queryOne<{ id: number; user_id: number; media_path: string | null }>(
+    `SELECT id, user_id, media_path FROM channel_messages WHERE id = $1 AND channel_id = $2`,
+    [messageId, channel.id]
+  );
 
   if (!existing) {
     res.status(404).json({ error: 'Message not found.' });
     return;
   }
 
-  const myRole = getUserChannelRole(channel.id, user.id);
+  const myRole = await getUserChannelRole(channel.id, user.id);
   if (existing.user_id !== user.id && myRole !== 'owner' && myRole !== 'admin') {
     res.status(403).json({ error: 'You can only delete your own messages.' });
     return;
   }
 
-  db.prepare(`DELETE FROM channel_messages WHERE id = ?`).run(messageId);
+  await query(`DELETE FROM channel_messages WHERE id = $1`, [messageId]);
   deleteChannelMediaFile(channel.id, existing.media_path);
 
   emitToChannel(channel.id, 'channel_message_deleted', {

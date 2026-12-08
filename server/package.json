@@ -12,7 +12,6 @@
   },
   "dependencies": {
     "bcrypt": "^6.0.0",
-    "better-sqlite3": "^12.0.0",
     "cookie": "^1.0.2",
     "cookie-parser": "^1.4.7",
     "dotenv": "^18.0.10",
@@ -21,17 +20,18 @@
     "helmet": "^8.1.0",
     "multer": "^1.4.5-lts.2",
     "nodemailer": "^10.6.4",
+    "pg": "^8.23.1",
     "socket.io": "^4.8.1"
   },
   "devDependencies": {
     "@types/bcrypt": "^5.0.2",
-    "@types/better-sqlite3": "^7.6.13",
     "@types/cookie": "^0.6.0",
     "@types/cookie-parser": "^1.4.8",
     "@types/express": "^5.0.1",
     "@types/multer": "^1.4.12",
     "@types/node": "^22.13.10",
     "@types/nodemailer": "^8.0.2",
+    "@types/pg": "^8.23.1",
     "tsx": "^4.19.3",
     "typescript": "^5.8.2"
   }

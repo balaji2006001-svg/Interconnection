@@ -1,4 +1,4 @@
-import { db } from '../database/db';
+import { queryAll, queryOne } from '../database/db';
 import { getOnlineUserIds } from '../socket/socketManager';
 import { ChannelMemberRole, ChannelRecord, ChannelVisibility } from '../types';
 
@@ -79,7 +79,7 @@ interface ChannelQueryRow {
   description: string;
   visibility: ChannelVisibility;
   channel_code: string | null;
-  has_password: number;
+  has_password: boolean;
   owner_id: number;
   created_at: string;
   owner_full_name: string;
@@ -90,23 +90,21 @@ interface ChannelQueryRow {
   my_role: ChannelMemberRole | null;
 }
 
-function getOnlineMemberCountMap(): Map<number, number> {
+async function getOnlineMemberCountMap(): Promise<Map<number, number>> {
   const onlineIds = getOnlineUserIds();
   const map = new Map<number, number>();
   if (onlineIds.length === 0) return map;
 
-  const placeholders = onlineIds.map(() => '?').join(',');
-  const rows = db
-    .prepare(
-      `SELECT channel_id, COUNT(DISTINCT user_id) AS online_count
-       FROM channel_members
-       WHERE user_id IN (${placeholders})
-       GROUP BY channel_id`
-    )
-    .all(...onlineIds) as Array<{ channel_id: number; online_count: number }>;
+  const rows = await queryAll<{ channel_id: number; online_count: number }>(
+    `SELECT channel_id, COUNT(DISTINCT user_id)::int AS online_count
+     FROM channel_members
+     WHERE user_id = ANY($1::int[])
+     GROUP BY channel_id`,
+    [onlineIds]
+  );
 
   for (const row of rows) {
-    map.set(row.channel_id, row.online_count);
+    map.set(row.channel_id, Number(row.online_count));
   }
   return map;
 }
@@ -122,9 +120,9 @@ function mapChannelRow(row: ChannelQueryRow, onlineMap: Map<number, number>): Ch
     has_password: Boolean(row.has_password),
     owner_id: row.owner_id,
     created_at: row.created_at,
-    members_count: row.members_count,
+    members_count: Number(row.members_count),
     online_count: onlineMap.get(row.id) ?? 0,
-    pending_requests_count: canManage ? row.pending_requests_count : 0,
+    pending_requests_count: canManage ? Number(row.pending_requests_count) : 0,
     is_member: Boolean(row.my_role),
     my_role: row.my_role,
     owner: {
@@ -136,25 +134,27 @@ function mapChannelRow(row: ChannelQueryRow, onlineMap: Map<number, number>): Ch
   };
 }
 
-export function getRawChannelById(channelId: number): ChannelRecord | null {
-  const row = db
-    .prepare(
-      `SELECT id, name, description, visibility, channel_code, password_hash, owner_id, created_at
-       FROM channels WHERE id = ?`
-    )
-    .get(channelId) as ChannelRecord | undefined;
-  return row ?? null;
+export async function getRawChannelById(channelId: number): Promise<ChannelRecord | null> {
+  return queryOne<ChannelRecord>(
+    `SELECT id, name, description, visibility, channel_code, password_hash, owner_id, created_at
+     FROM channels WHERE id = $1`,
+    [channelId]
+  );
 }
 
-export function getUserChannelRole(channelId: number, userId: number): ChannelMemberRole | null {
-  const row = db
-    .prepare(`SELECT role FROM channel_members WHERE channel_id = ? AND user_id = ?`)
-    .get(channelId, userId) as { role: ChannelMemberRole } | undefined;
+export async function getUserChannelRole(
+  channelId: number,
+  userId: number
+): Promise<ChannelMemberRole | null> {
+  const row = await queryOne<{ role: ChannelMemberRole }>(
+    `SELECT role FROM channel_members WHERE channel_id = $1 AND user_id = $2`,
+    [channelId, userId]
+  );
   return row?.role ?? null;
 }
 
-export function listVisibleChannels(viewerId: number, query = ''): ChannelDTO[] {
-  const onlineMap = getOnlineMemberCountMap();
+export async function listVisibleChannels(viewerId: number, queryText = ''): Promise<ChannelDTO[]> {
+  const onlineMap = await getOnlineMemberCountMap();
   const baseSelect = `
     SELECT
       c.id, c.name, c.description, c.visibility, c.channel_code,
@@ -163,95 +163,94 @@ export function listVisibleChannels(viewerId: number, query = ''): ChannelDTO[] 
       u.full_name AS owner_full_name,
       u.username AS owner_username,
       u.profile_image AS owner_profile_image,
-      (SELECT COUNT(*) FROM channel_members cm WHERE cm.channel_id = c.id) AS members_count,
-      (SELECT COUNT(*) FROM channel_join_requests jr WHERE jr.channel_id = c.id AND jr.status = 'pending') AS pending_requests_count,
-      (SELECT cm2.role FROM channel_members cm2 WHERE cm2.channel_id = c.id AND cm2.user_id = ?) AS my_role
+      (SELECT COUNT(*)::int FROM channel_members cm WHERE cm.channel_id = c.id) AS members_count,
+      (SELECT COUNT(*)::int FROM channel_join_requests jr WHERE jr.channel_id = c.id AND jr.status = 'pending') AS pending_requests_count,
+      (SELECT cm2.role FROM channel_members cm2 WHERE cm2.channel_id = c.id AND cm2.user_id = $1) AS my_role
     FROM channels c
     JOIN users u ON u.id = c.owner_id
     WHERE (
       c.visibility = 'public'
       OR EXISTS (
         SELECT 1 FROM channel_members cm3
-        WHERE cm3.channel_id = c.id AND cm3.user_id = ?
+        WHERE cm3.channel_id = c.id AND cm3.user_id = $1
       )
     )
   `;
 
   let rows: ChannelQueryRow[];
-  if (query.trim()) {
-    const pattern = `%${query.trim()}%`;
-    rows = db
-      .prepare(
-        `${baseSelect}
-         AND (c.name LIKE ? COLLATE NOCASE OR c.description LIKE ? COLLATE NOCASE)
-         ORDER BY c.created_at DESC, c.id DESC
-         LIMIT 100`
-      )
-      .all(viewerId, viewerId, pattern, pattern) as ChannelQueryRow[];
+  if (queryText.trim()) {
+    const pattern = `%${queryText.trim()}%`;
+    rows = await queryAll<ChannelQueryRow>(
+      `${baseSelect}
+       AND (c.name ILIKE $2 OR c.description ILIKE $2)
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 100`,
+      [viewerId, pattern]
+    );
   } else {
-    rows = db
-      .prepare(
-        `${baseSelect}
-         ORDER BY c.created_at DESC, c.id DESC
-         LIMIT 100`
-      )
-      .all(viewerId, viewerId) as ChannelQueryRow[];
+    rows = await queryAll<ChannelQueryRow>(
+      `${baseSelect}
+       ORDER BY c.created_at DESC, c.id DESC
+       LIMIT 100`,
+      [viewerId]
+    );
   }
 
   return rows.map((r) => mapChannelRow(r, onlineMap));
 }
 
-export function getChannelDTOForUser(channelId: number, viewerId: number): ChannelDTO | null {
-  const row = db
-    .prepare(
-      `SELECT
-        c.id, c.name, c.description, c.visibility, c.channel_code,
-        (c.password_hash IS NOT NULL AND c.password_hash != '') AS has_password,
-        c.owner_id, c.created_at,
-        u.full_name AS owner_full_name,
-        u.username AS owner_username,
-        u.profile_image AS owner_profile_image,
-        (SELECT COUNT(*) FROM channel_members cm WHERE cm.channel_id = c.id) AS members_count,
-        (SELECT COUNT(*) FROM channel_join_requests jr WHERE jr.channel_id = c.id AND jr.status = 'pending') AS pending_requests_count,
-        (SELECT cm2.role FROM channel_members cm2 WHERE cm2.channel_id = c.id AND cm2.user_id = ?) AS my_role
-      FROM channels c
-      JOIN users u ON u.id = c.owner_id
-      WHERE c.id = ?
-        AND (
-          c.visibility = 'public'
-          OR EXISTS (
-            SELECT 1 FROM channel_members cm3
-            WHERE cm3.channel_id = c.id AND cm3.user_id = ?
-          )
-        )`
-    )
-    .get(viewerId, channelId, viewerId) as ChannelQueryRow | undefined;
+export async function getChannelDTOForUser(
+  channelId: number,
+  viewerId: number
+): Promise<ChannelDTO | null> {
+  const row = await queryOne<ChannelQueryRow>(
+    `SELECT
+      c.id, c.name, c.description, c.visibility, c.channel_code,
+      (c.password_hash IS NOT NULL AND c.password_hash != '') AS has_password,
+      c.owner_id, c.created_at,
+      u.full_name AS owner_full_name,
+      u.username AS owner_username,
+      u.profile_image AS owner_profile_image,
+      (SELECT COUNT(*)::int FROM channel_members cm WHERE cm.channel_id = c.id) AS members_count,
+      (SELECT COUNT(*)::int FROM channel_join_requests jr WHERE jr.channel_id = c.id AND jr.status = 'pending') AS pending_requests_count,
+      (SELECT cm2.role FROM channel_members cm2 WHERE cm2.channel_id = c.id AND cm2.user_id = $1) AS my_role
+    FROM channels c
+    JOIN users u ON u.id = c.owner_id
+    WHERE c.id = $2
+      AND (
+        c.visibility = 'public'
+        OR EXISTS (
+          SELECT 1 FROM channel_members cm3
+          WHERE cm3.channel_id = c.id AND cm3.user_id = $1
+        )
+      )`,
+    [viewerId, channelId]
+  );
 
   if (!row) return null;
-  const onlineMap = getOnlineMemberCountMap();
+  const onlineMap = await getOnlineMemberCountMap();
   return mapChannelRow(row, onlineMap);
 }
 
-export function listChannelMembers(channelId: number): ChannelMemberDTO[] {
+export async function listChannelMembers(channelId: number): Promise<ChannelMemberDTO[]> {
   const onlineSet = new Set(getOnlineUserIds());
-  const rows = db
-    .prepare(
-      `SELECT
-        cm.user_id, cm.role, cm.joined_at,
-        u.full_name, u.username, u.profile_image
-      FROM channel_members cm
-      JOIN users u ON u.id = cm.user_id
-      WHERE cm.channel_id = ?
-      ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.full_name ASC`
-    )
-    .all(channelId) as Array<{
-      user_id: number;
-      role: ChannelMemberRole;
-      joined_at: string;
-      full_name: string;
-      username: string;
-      profile_image: string | null;
-    }>;
+  const rows = await queryAll<{
+    user_id: number;
+    role: ChannelMemberRole;
+    joined_at: string;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+  }>(
+    `SELECT
+      cm.user_id, cm.role, cm.joined_at,
+      u.full_name, u.username, u.profile_image
+    FROM channel_members cm
+    JOIN users u ON u.id = cm.user_id
+    WHERE cm.channel_id = $1
+    ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, u.full_name ASC`,
+    [channelId]
+  );
 
   return rows.map((row) => ({
     ...row,
@@ -259,22 +258,21 @@ export function listChannelMembers(channelId: number): ChannelMemberDTO[] {
   }));
 }
 
-export function getChannelOnlineInfo(channelId: number): {
+export async function getChannelOnlineInfo(channelId: number): Promise<{
   online_count: number;
   online_user_ids: number[];
-} {
+}> {
   const onlineSet = new Set(getOnlineUserIds());
   if (onlineSet.size === 0) {
     return { online_count: 0, online_user_ids: [] };
   }
 
-  const memberRows = db
-    .prepare(`SELECT user_id FROM channel_members WHERE channel_id = ?`)
-    .all(channelId) as Array<{ user_id: number }>;
+  const memberRows = await queryAll<{ user_id: number }>(
+    `SELECT user_id FROM channel_members WHERE channel_id = $1`,
+    [channelId]
+  );
 
-  const onlineUserIds = memberRows
-    .map((r) => r.user_id)
-    .filter((id) => onlineSet.has(id));
+  const onlineUserIds = memberRows.map((r) => r.user_id).filter((id) => onlineSet.has(id));
 
   return {
     online_count: onlineUserIds.length,
@@ -282,31 +280,33 @@ export function getChannelOnlineInfo(channelId: number): {
   };
 }
 
-export function listChannelMessages(channelId: number, limit = 100): ChannelMessageDTO[] {
-  const rows = db
-    .prepare(
-      `SELECT
-        m.id, m.channel_id, m.user_id, m.content, m.media_path, m.created_at,
-        u.full_name AS author_full_name,
-        u.username AS author_username,
-        u.profile_image AS author_profile_image
-      FROM channel_messages m
-      JOIN users u ON u.id = m.user_id
-      WHERE m.channel_id = ?
-      ORDER BY m.created_at ASC, m.id ASC
-      LIMIT ?`
-    )
-    .all(channelId, limit) as Array<{
-      id: number;
-      channel_id: number;
-      user_id: number;
-      content: string;
-      media_path: string | null;
-      created_at: string;
-      author_full_name: string;
-      author_username: string;
-      author_profile_image: string | null;
-    }>;
+export async function listChannelMessages(
+  channelId: number,
+  limit = 100
+): Promise<ChannelMessageDTO[]> {
+  const rows = await queryAll<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    content: string;
+    media_path: string | null;
+    created_at: string;
+    author_full_name: string;
+    author_username: string;
+    author_profile_image: string | null;
+  }>(
+    `SELECT
+      m.id, m.channel_id, m.user_id, m.content, m.media_path, m.created_at,
+      u.full_name AS author_full_name,
+      u.username AS author_username,
+      u.profile_image AS author_profile_image
+    FROM channel_messages m
+    JOIN users u ON u.id = m.user_id
+    WHERE m.channel_id = $1
+    ORDER BY m.created_at ASC, m.id ASC
+    LIMIT $2`,
+    [channelId, limit]
+  );
 
   return rows.map((row) => ({
     id: row.id,
@@ -324,31 +324,28 @@ export function listChannelMessages(channelId: number, limit = 100): ChannelMess
   }));
 }
 
-export function getChannelMessageById(messageId: number): ChannelMessageDTO | null {
-  const row = db
-    .prepare(
-      `SELECT
-        m.id, m.channel_id, m.user_id, m.content, m.media_path, m.created_at,
-        u.full_name AS author_full_name,
-        u.username AS author_username,
-        u.profile_image AS author_profile_image
-      FROM channel_messages m
-      JOIN users u ON u.id = m.user_id
-      WHERE m.id = ?`
-    )
-    .get(messageId) as
-    | {
-        id: number;
-        channel_id: number;
-        user_id: number;
-        content: string;
-        media_path: string | null;
-        created_at: string;
-        author_full_name: string;
-        author_username: string;
-        author_profile_image: string | null;
-      }
-    | undefined;
+export async function getChannelMessageById(messageId: number): Promise<ChannelMessageDTO | null> {
+  const row = await queryOne<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    content: string;
+    media_path: string | null;
+    created_at: string;
+    author_full_name: string;
+    author_username: string;
+    author_profile_image: string | null;
+  }>(
+    `SELECT
+      m.id, m.channel_id, m.user_id, m.content, m.media_path, m.created_at,
+      u.full_name AS author_full_name,
+      u.username AS author_username,
+      u.profile_image AS author_profile_image
+    FROM channel_messages m
+    JOIN users u ON u.id = m.user_id
+    WHERE m.id = $1`,
+    [messageId]
+  );
 
   if (!row) return null;
   return {
@@ -367,28 +364,27 @@ export function getChannelMessageById(messageId: number): ChannelMessageDTO | nu
   };
 }
 
-export function listPendingJoinRequests(channelId: number): ChannelJoinRequestDTO[] {
-  const rows = db
-    .prepare(
-      `SELECT
-        jr.id, jr.channel_id, jr.user_id, jr.status, jr.created_at, jr.reviewed_at,
-        u.full_name, u.username, u.profile_image
-      FROM channel_join_requests jr
-      JOIN users u ON u.id = jr.user_id
-      WHERE jr.channel_id = ? AND jr.status = 'pending'
-      ORDER BY jr.created_at ASC, jr.id ASC`
-    )
-    .all(channelId) as Array<{
-      id: number;
-      channel_id: number;
-      user_id: number;
-      status: 'pending' | 'approved' | 'rejected' | 'cancelled';
-      created_at: string;
-      reviewed_at: string | null;
-      full_name: string;
-      username: string;
-      profile_image: string | null;
-    }>;
+export async function listPendingJoinRequests(channelId: number): Promise<ChannelJoinRequestDTO[]> {
+  const rows = await queryAll<{
+    id: number;
+    channel_id: number;
+    user_id: number;
+    status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+    created_at: string;
+    reviewed_at: string | null;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+  }>(
+    `SELECT
+      jr.id, jr.channel_id, jr.user_id, jr.status, jr.created_at, jr.reviewed_at,
+      u.full_name, u.username, u.profile_image
+    FROM channel_join_requests jr
+    JOIN users u ON u.id = jr.user_id
+    WHERE jr.channel_id = $1 AND jr.status = 'pending'
+    ORDER BY jr.created_at ASC, jr.id ASC`,
+    [channelId]
+  );
 
   return rows.map((row) => ({
     id: row.id,
@@ -406,28 +402,26 @@ export function listPendingJoinRequests(channelId: number): ChannelJoinRequestDT
   }));
 }
 
-export function listUserJoinRequests(userId: number): MyJoinRequestDTO[] {
-  const rows = db
-    .prepare(
-      `SELECT
-        jr.id, jr.channel_id, jr.status, jr.created_at, jr.reviewed_at,
-        c.name AS channel_name
-      FROM channel_join_requests jr
-      JOIN channels c ON c.id = jr.channel_id
-      WHERE jr.user_id = ? AND jr.status IN ('pending', 'rejected')
-      ORDER BY jr.created_at DESC, jr.id DESC
-      LIMIT 25`
-    )
-    .all(userId) as Array<{
-      id: number;
-      channel_id: number;
-      status: 'pending' | 'approved' | 'rejected' | 'cancelled';
-      created_at: string;
-      reviewed_at: string | null;
-      channel_name: string;
-    }>;
+export async function listUserJoinRequests(userId: number): Promise<MyJoinRequestDTO[]> {
+  const rows = await queryAll<{
+    id: number;
+    channel_id: number;
+    status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+    created_at: string;
+    reviewed_at: string | null;
+    channel_name: string;
+  }>(
+    `SELECT
+      jr.id, jr.channel_id, jr.status, jr.created_at, jr.reviewed_at,
+      c.name AS channel_name
+    FROM channel_join_requests jr
+    JOIN channels c ON c.id = jr.channel_id
+    WHERE jr.user_id = $1 AND jr.status IN ('pending', 'rejected')
+    ORDER BY jr.created_at DESC, jr.id DESC
+    LIMIT 25`,
+    [userId]
+  );
 
-  // Never leak private channel name or ID while pending or rejected
   return rows.map((row) => ({
     id: row.id,
     channel_id: row.status === 'approved' ? row.channel_id : null,
@@ -438,12 +432,11 @@ export function listUserJoinRequests(userId: number): MyJoinRequestDTO[] {
   }));
 }
 
-export function getChannelAdminUserIds(channelId: number): number[] {
-  const rows = db
-    .prepare(
-      `SELECT user_id FROM channel_members
-       WHERE channel_id = ? AND role IN ('owner', 'admin')`
-    )
-    .all(channelId) as Array<{ user_id: number }>;
+export async function getChannelAdminUserIds(channelId: number): Promise<number[]> {
+  const rows = await queryAll<{ user_id: number }>(
+    `SELECT user_id FROM channel_members
+     WHERE channel_id = $1 AND role IN ('owner', 'admin')`,
+    [channelId]
+  );
   return rows.map((r) => r.user_id);
 }

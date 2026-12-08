@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import { Request, Response } from 'express';
 import bcrypt from 'bcrypt';
 import { CODE_HASH_SECRET } from '../config/env';
-import { db } from '../database/db';
+import { query, queryOne, withTransaction } from '../database/db';
 import {
   clearSessionCookie,
   createSession,
@@ -15,15 +15,15 @@ import { isValidEmail, isValidUsername, sanitizeText } from '../utils/validation
 import { PublicUser } from '../types';
 
 const BCRYPT_ROUNDS = 12;
-const CODE_EXPIRY_MS = 10 * 60 * 1000; // 10 minutes
-const RESEND_COOLDOWN_MS = 60 * 1000; // 60 seconds
+const CODE_EXPIRY_MS = 10 * 60 * 1000;
+const RESEND_COOLDOWN_MS = 60 * 1000;
 const MAX_CODES_PER_HOUR = 5;
 const MAX_CODE_WRONG_ATTEMPTS = 5;
 const ONE_HOUR_MS = 60 * 60 * 1000;
 
 interface UserRow extends PublicUser {
   password_hash: string;
-  email_verified: number;
+  email_verified: boolean;
 }
 
 interface PendingRegistrationRow {
@@ -32,11 +32,11 @@ interface PendingRegistrationRow {
   username: string;
   password_hash: string;
   code_hash: string | null;
-  code_expires_at: string | null;
+  code_expires_at: Date | string | null;
   wrong_attempts: number;
-  last_sent_at: string | null;
+  last_sent_at: Date | string | null;
   send_count_hour: number;
-  hour_window_start: string;
+  hour_window_start: Date | string;
 }
 
 function toPublicUser(row: PublicUser): PublicUser {
@@ -51,16 +51,10 @@ function toPublicUser(row: PublicUser): PublicUser {
   };
 }
 
-function toSqliteUtc(ms: number): string {
-  return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
-}
-
-function parseSqliteUtcMs(dateStr: string | null | undefined): number {
-  if (!dateStr) return 0;
-  if (/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(dateStr)) {
-    return Date.parse(dateStr.replace(' ', 'T') + 'Z');
-  }
-  return Date.parse(dateStr);
+function parseDbTimestampMs(val: Date | string | null | undefined): number {
+  if (!val) return 0;
+  if (val instanceof Date) return val.getTime();
+  return Date.parse(val);
 }
 
 function hashVerificationCode(email: string, code: string): string {
@@ -124,9 +118,10 @@ export async function requestRegistrationCode(req: Request, res: Response): Prom
     return;
   }
 
-  const existingEmail = db
-    .prepare(`SELECT id FROM users WHERE email = ? COLLATE NOCASE`)
-    .get(email);
+  const existingEmail = await queryOne<{ id: number }>(
+    `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
+    [email]
+  );
   if (existingEmail) {
     res.status(409).json({
       error: 'An account with this email is already registered. Please log in instead.',
@@ -135,9 +130,10 @@ export async function requestRegistrationCode(req: Request, res: Response): Prom
     return;
   }
 
-  const existingUsername = db
-    .prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`)
-    .get(username);
+  const existingUsername = await queryOne<{ id: number }>(
+    `SELECT id FROM users WHERE LOWER(username) = LOWER($1)`,
+    [username]
+  );
   if (existingUsername) {
     res.status(409).json({ error: 'This username is already taken.' });
     return;
@@ -151,15 +147,16 @@ export async function requestRegistrationCode(req: Request, res: Response): Prom
   }
 
   const now = Date.now();
-  const existingPending = db
-    .prepare(`SELECT * FROM pending_registrations WHERE email = ? COLLATE NOCASE`)
-    .get(email) as PendingRegistrationRow | undefined;
+  const existingPending = await queryOne<PendingRegistrationRow>(
+    `SELECT * FROM pending_registrations WHERE LOWER(email) = LOWER($1)`,
+    [email]
+  );
 
   let sendCountHour = 0;
   let hourWindowStartMs = now;
 
   if (existingPending) {
-    const lastSentMs = parseSqliteUtcMs(existingPending.last_sent_at);
+    const lastSentMs = parseDbTimestampMs(existingPending.last_sent_at);
     if (lastSentMs > 0 && now - lastSentMs < RESEND_COOLDOWN_MS) {
       const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastSentMs)) / 1000);
       res.status(429).json({
@@ -169,7 +166,7 @@ export async function requestRegistrationCode(req: Request, res: Response): Prom
       return;
     }
 
-    const prevWindowStart = parseSqliteUtcMs(existingPending.hour_window_start);
+    const prevWindowStart = parseDbTimestampMs(existingPending.hour_window_start);
     if (prevWindowStart > 0 && now - prevWindowStart < ONE_HOUR_MS) {
       hourWindowStartMs = prevWindowStart;
       sendCountHour = existingPending.send_count_hour;
@@ -196,37 +193,38 @@ export async function requestRegistrationCode(req: Request, res: Response): Prom
     return;
   }
 
-  const expiresAt = toSqliteUtc(now + CODE_EXPIRY_MS);
-  const sentAt = toSqliteUtc(now);
-  const windowStartStr = toSqliteUtc(hourWindowStartMs);
+  const expiresAt = new Date(now + CODE_EXPIRY_MS).toISOString();
+  const sentAt = new Date(now).toISOString();
+  const windowStartStr = new Date(hourWindowStartMs).toISOString();
   const nextSendCount = sendCountHour + 1;
 
-  db.prepare(
+  await query(
     `INSERT INTO pending_registrations (
        email, full_name, username, password_hash, code_hash, code_expires_at,
        wrong_attempts, last_sent_at, send_count_hour, hour_window_start
      )
-     VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?)
-     ON CONFLICT(email) DO UPDATE SET
-       full_name = excluded.full_name,
-       username = excluded.username,
-       password_hash = excluded.password_hash,
-       code_hash = excluded.code_hash,
-       code_expires_at = excluded.code_expires_at,
+     VALUES ($1, $2, $3, $4, $5, $6, 0, $7, $8, $9)
+     ON CONFLICT (email) DO UPDATE SET
+       full_name = EXCLUDED.full_name,
+       username = EXCLUDED.username,
+       password_hash = EXCLUDED.password_hash,
+       code_hash = EXCLUDED.code_hash,
+       code_expires_at = EXCLUDED.code_expires_at,
        wrong_attempts = 0,
-       last_sent_at = excluded.last_sent_at,
-       send_count_hour = excluded.send_count_hour,
-       hour_window_start = excluded.hour_window_start`
-  ).run(
-    email,
-    fullName,
-    username,
-    passwordHash,
-    codeHash,
-    expiresAt,
-    sentAt,
-    nextSendCount,
-    windowStartStr
+       last_sent_at = EXCLUDED.last_sent_at,
+       send_count_hour = EXCLUDED.send_count_hour,
+       hour_window_start = EXCLUDED.hour_window_start`,
+    [
+      email,
+      fullName,
+      username,
+      passwordHash,
+      codeHash,
+      expiresAt,
+      sentAt,
+      nextSendCount,
+      windowStartStr,
+    ]
   );
 
   res.status(200).json({
@@ -244,9 +242,10 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
     return;
   }
 
-  const existingUser = db
-    .prepare(`SELECT id FROM users WHERE email = ? COLLATE NOCASE`)
-    .get(email);
+  const existingUser = await queryOne<{ id: number }>(
+    `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
+    [email]
+  );
   if (existingUser) {
     res.status(409).json({
       error: 'An account with this email is already registered. Please log in instead.',
@@ -255,9 +254,10 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
     return;
   }
 
-  const pending = db
-    .prepare(`SELECT * FROM pending_registrations WHERE email = ? COLLATE NOCASE`)
-    .get(email) as PendingRegistrationRow | undefined;
+  const pending = await queryOne<PendingRegistrationRow>(
+    `SELECT * FROM pending_registrations WHERE LOWER(email) = LOWER($1)`,
+    [email]
+  );
 
   if (!pending) {
     res.status(404).json({
@@ -274,7 +274,7 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
   }
 
   const now = Date.now();
-  const lastSentMs = parseSqliteUtcMs(pending.last_sent_at);
+  const lastSentMs = parseDbTimestampMs(pending.last_sent_at);
   if (lastSentMs > 0 && now - lastSentMs < RESEND_COOLDOWN_MS) {
     const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastSentMs)) / 1000);
     res.status(429).json({
@@ -286,7 +286,7 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
 
   let sendCountHour = 0;
   let hourWindowStartMs = now;
-  const prevWindowStart = parseSqliteUtcMs(pending.hour_window_start);
+  const prevWindowStart = parseDbTimestampMs(pending.hour_window_start);
   if (prevWindowStart > 0 && now - prevWindowStart < ONE_HOUR_MS) {
     hourWindowStartMs = prevWindowStart;
     sendCountHour = pending.send_count_hour;
@@ -311,22 +311,23 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
     return;
   }
 
-  db.prepare(
+  await query(
     `UPDATE pending_registrations
-     SET code_hash = ?,
-         code_expires_at = ?,
+     SET code_hash = $1,
+         code_expires_at = $2,
          wrong_attempts = 0,
-         last_sent_at = ?,
-         send_count_hour = ?,
-         hour_window_start = ?
-     WHERE email = ? COLLATE NOCASE`
-  ).run(
-    codeHash,
-    toSqliteUtc(now + CODE_EXPIRY_MS),
-    toSqliteUtc(now),
-    sendCountHour + 1,
-    toSqliteUtc(hourWindowStartMs),
-    email
+         last_sent_at = $3,
+         send_count_hour = $4,
+         hour_window_start = $5
+     WHERE LOWER(email) = LOWER($6)`,
+    [
+      codeHash,
+      new Date(now + CODE_EXPIRY_MS).toISOString(),
+      new Date(now).toISOString(),
+      sendCountHour + 1,
+      new Date(hourWindowStartMs).toISOString(),
+      email,
+    ]
   );
 
   res.status(200).json({
@@ -337,7 +338,7 @@ export async function resendRegistrationCode(req: Request, res: Response): Promi
   });
 }
 
-export function verifyRegistrationCode(req: Request, res: Response): void {
+export async function verifyRegistrationCode(req: Request, res: Response): Promise<void> {
   const email = sanitizeText(req.body.email).toLowerCase();
   const code = sanitizeText(req.body.code);
 
@@ -358,9 +359,10 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
     return;
   }
 
-  const pending = db
-    .prepare(`SELECT * FROM pending_registrations WHERE email = ? COLLATE NOCASE`)
-    .get(email) as PendingRegistrationRow | undefined;
+  const pending = await queryOne<PendingRegistrationRow>(
+    `SELECT * FROM pending_registrations WHERE LOWER(email) = LOWER($1)`,
+    [email]
+  );
 
   if (!pending || !pending.code_hash) {
     res.status(400).json({
@@ -370,8 +372,9 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
   }
 
   if (pending.wrong_attempts >= MAX_CODE_WRONG_ATTEMPTS) {
-    db.prepare(`UPDATE pending_registrations SET code_hash = NULL WHERE email = ? COLLATE NOCASE`).run(
-      email
+    await query(
+      `UPDATE pending_registrations SET code_hash = NULL WHERE LOWER(email) = LOWER($1)`,
+      [email]
     );
     res.status(400).json({
       error: 'Too many wrong attempts. This code has been invalidated—please request a new code.',
@@ -379,10 +382,11 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
     return;
   }
 
-  const expiresMs = parseSqliteUtcMs(pending.code_expires_at);
+  const expiresMs = parseDbTimestampMs(pending.code_expires_at);
   if (!expiresMs || Date.now() > expiresMs) {
-    db.prepare(`UPDATE pending_registrations SET code_hash = NULL WHERE email = ? COLLATE NOCASE`).run(
-      email
+    await query(
+      `UPDATE pending_registrations SET code_hash = NULL WHERE LOWER(email) = LOWER($1)`,
+      [email]
     );
     res.status(400).json({
       error: 'Code expired, please request a new one',
@@ -396,68 +400,75 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
   if (!matches) {
     const nextWrong = pending.wrong_attempts + 1;
     if (nextWrong >= MAX_CODE_WRONG_ATTEMPTS) {
-      db.prepare(
-        `UPDATE pending_registrations SET wrong_attempts = ?, code_hash = NULL WHERE email = ? COLLATE NOCASE`
-      ).run(nextWrong, email);
+      await query(
+        `UPDATE pending_registrations SET wrong_attempts = $1, code_hash = NULL WHERE LOWER(email) = LOWER($2)`,
+        [nextWrong, email]
+      );
       res.status(400).json({
         error: 'Incorrect code. Too many wrong attempts—please request a new code.',
       });
       return;
     }
 
-    db.prepare(
-      `UPDATE pending_registrations SET wrong_attempts = ? WHERE email = ? COLLATE NOCASE`
-    ).run(nextWrong, email);
+    await query(
+      `UPDATE pending_registrations SET wrong_attempts = $1 WHERE LOWER(email) = LOWER($2)`,
+      [nextWrong, email]
+    );
     res.status(400).json({
       error: 'Incorrect code',
     });
     return;
   }
 
-  // Re-check inside a transaction that email & username were not taken in the meantime
-  const createVerifiedUser = db.transaction(() => {
-    const emailTaken = db
-      .prepare(`SELECT id FROM users WHERE email = ? COLLATE NOCASE`)
-      .get(email);
-    if (emailTaken) {
-      db.prepare(`DELETE FROM pending_registrations WHERE email = ? COLLATE NOCASE`).run(email);
-      const err = new Error('An account with this email is already registered. Please log in instead.');
-      (err as Error & { status?: number; code?: string }).status = 409;
-      (err as Error & { status?: number; code?: string }).code = 'EMAIL_EXISTS';
-      throw err;
-    }
-
-    const usernameTaken = db
-      .prepare(`SELECT id FROM users WHERE username = ? COLLATE NOCASE`)
-      .get(pending.username);
-    if (usernameTaken) {
-      db.prepare(`DELETE FROM pending_registrations WHERE email = ? COLLATE NOCASE`).run(email);
-      const err = new Error('This username was just taken by someone else. Please register with a different username.');
-      (err as Error & { status?: number; code?: string }).status = 409;
-      (err as Error & { status?: number; code?: string }).code = 'USERNAME_EXISTS';
-      throw err;
-    }
-
-    const insertResult = db
-      .prepare(
-        `INSERT INTO users (full_name, username, email, password_hash, email_verified)
-         VALUES (?, ?, ?, ?, 1)`
-      )
-      .run(pending.full_name, pending.username, email, pending.password_hash);
-
-    db.prepare(`DELETE FROM pending_registrations WHERE email = ? COLLATE NOCASE`).run(email);
-
-    return db
-      .prepare(
-        `SELECT id, full_name, username, email, profile_image, bio, created_at
-         FROM users WHERE id = ?`
-      )
-      .get(insertResult.lastInsertRowid) as PublicUser;
-  });
-
   try {
-    const createdUser = createVerifiedUser();
-    const sessionId = createSession(createdUser.id, req);
+    const createdUser = await withTransaction(async (client) => {
+      const emailTaken = await client.query(
+        `SELECT id FROM users WHERE LOWER(email) = LOWER($1)`,
+        [email]
+      );
+      if ((emailTaken.rowCount ?? 0) > 0) {
+        await client.query(`DELETE FROM pending_registrations WHERE LOWER(email) = LOWER($1)`, [
+          email,
+        ]);
+        const err = new Error(
+          'An account with this email is already registered. Please log in instead.'
+        );
+        (err as Error & { status?: number; code?: string }).status = 409;
+        (err as Error & { status?: number; code?: string }).code = 'EMAIL_EXISTS';
+        throw err;
+      }
+
+      const usernameTaken = await client.query(
+        `SELECT id FROM users WHERE LOWER(username) = LOWER($1)`,
+        [pending.username]
+      );
+      if ((usernameTaken.rowCount ?? 0) > 0) {
+        await client.query(`DELETE FROM pending_registrations WHERE LOWER(email) = LOWER($1)`, [
+          email,
+        ]);
+        const err = new Error(
+          'This username was just taken by someone else. Please register with a different username.'
+        );
+        (err as Error & { status?: number; code?: string }).status = 409;
+        (err as Error & { status?: number; code?: string }).code = 'USERNAME_EXISTS';
+        throw err;
+      }
+
+      const insertResult = await client.query<PublicUser>(
+        `INSERT INTO users (full_name, username, email, password_hash, email_verified)
+         VALUES ($1, $2, $3, $4, TRUE)
+         RETURNING id, full_name, username, email, profile_image, bio, created_at`,
+        [pending.full_name, pending.username, email, pending.password_hash]
+      );
+
+      await client.query(`DELETE FROM pending_registrations WHERE LOWER(email) = LOWER($1)`, [
+        email,
+      ]);
+
+      return insertResult.rows[0];
+    });
+
+    const sessionId = await createSession(createdUser.id, req);
     setSessionCookie(res, sessionId, req);
     res.status(201).json({ user: toPublicUser(createdUser) });
   } catch (err) {
@@ -481,13 +492,12 @@ export async function login(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const userRow = db
-    .prepare(
-      `SELECT id, full_name, username, email, profile_image, bio, created_at, password_hash, email_verified
-       FROM users
-       WHERE username = ? COLLATE NOCASE OR email = ? COLLATE NOCASE`
-    )
-    .get(identifier, identifier) as UserRow | undefined;
+  const userRow = await queryOne<UserRow>(
+    `SELECT id, full_name, username, email, profile_image, bio, created_at, password_hash, email_verified
+     FROM users
+     WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)`,
+    [identifier]
+  );
 
   if (!userRow) {
     res.status(401).json({ error: 'Invalid username/email or password.' });
@@ -505,7 +515,7 @@ export async function login(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const sessionId = createSession(userRow.id, req);
+  const sessionId = await createSession(userRow.id, req);
   setSessionCookie(res, sessionId, req);
 
   res.status(200).json({
@@ -513,9 +523,9 @@ export async function login(req: Request, res: Response): Promise<void> {
   });
 }
 
-export function logout(req: Request, res: Response): void {
+export async function logout(req: Request, res: Response): Promise<void> {
   if (req.sessionId) {
-    deleteSessionById(req.sessionId);
+    await deleteSessionById(req.sessionId);
     disconnectSessionSockets(req.sessionId);
   }
   clearSessionCookie(res, req);
@@ -560,9 +570,10 @@ export async function changePassword(req: Request, res: Response): Promise<void>
     return;
   }
 
-  const row = db
-    .prepare(`SELECT password_hash FROM users WHERE id = ?`)
-    .get(currentUser.id) as { password_hash: string } | undefined;
+  const row = await queryOne<{ password_hash: string }>(
+    `SELECT password_hash FROM users WHERE id = $1`,
+    [currentUser.id]
+  );
 
   if (!row) {
     res.status(404).json({ error: 'User not found.' });
@@ -576,14 +587,13 @@ export async function changePassword(req: Request, res: Response): Promise<void>
   }
 
   const newHash = await bcrypt.hash(newPassword, BCRYPT_ROUNDS);
-  db.prepare(`UPDATE users SET password_hash = ? WHERE id = ?`).run(newHash, currentUser.id);
+  await query(`UPDATE users SET password_hash = $1 WHERE id = $2`, [newHash, currentUser.id]);
 
-  // Invalidate other active sessions for this user while keeping the current session
   if (req.sessionId) {
-    db.prepare(`DELETE FROM sessions WHERE user_id = ? AND id != ?`).run(
+    await query(`DELETE FROM sessions WHERE user_id = $1 AND id != $2`, [
       currentUser.id,
-      req.sessionId
-    );
+      req.sessionId,
+    ]);
   }
 
   res.status(200).json({ message: 'Password updated successfully.' });

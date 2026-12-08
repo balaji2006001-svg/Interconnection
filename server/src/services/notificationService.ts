@@ -1,4 +1,4 @@
-import { db } from '../database/db';
+import { queryAll, queryOne } from '../database/db';
 import { emitToUser } from '../socket/socketManager';
 
 export type NotificationType =
@@ -36,7 +36,7 @@ interface NotificationRow {
   post_id: number | null;
   channel_id: number | null;
   channel_name: string | null;
-  is_read: number;
+  is_read: boolean;
   created_at: string;
   sender_full_name: string;
   sender_username: string;
@@ -65,40 +65,41 @@ function mapRowToDTO(row: NotificationRow): NotificationDTO {
   };
 }
 
-export function createNotification(params: {
+export async function createNotification(params: {
   recipientId: number;
   senderId: number;
   type: NotificationType;
   postId?: number | null;
   channelId?: number | null;
-}): NotificationDTO | null {
+}): Promise<NotificationDTO | null> {
   const { recipientId, senderId, type, postId = null, channelId = null } = params;
   if (recipientId === senderId) return null;
 
-  const info = db
-    .prepare(
-      `INSERT INTO notifications (recipient_id, sender_id, type, post_id, channel_id)
-       VALUES (?, ?, ?, ?, ?)`
-    )
-    .run(recipientId, senderId, type, postId, channelId);
+  const inserted = await queryOne<{ id: number }>(
+    `INSERT INTO notifications (recipient_id, sender_id, type, post_id, channel_id)
+     VALUES ($1, $2, $3, $4, $5)
+     RETURNING id`,
+    [recipientId, senderId, type, postId, channelId]
+  );
 
-  const row = db
-    .prepare(
-      `SELECT
-        n.id, n.recipient_id, n.sender_id, n.type, n.post_id, n.channel_id,
-        n.is_read, n.created_at,
-        u.full_name AS sender_full_name,
-        u.username AS sender_username,
-        u.profile_image AS sender_profile_image,
-        p.content AS post_content,
-        c.name AS channel_name
-      FROM notifications n
-      JOIN users u ON u.id = n.sender_id
-      LEFT JOIN posts p ON p.id = n.post_id
-      LEFT JOIN channels c ON c.id = n.channel_id
-      WHERE n.id = ?`
-    )
-    .get(info.lastInsertRowid) as NotificationRow | undefined;
+  if (!inserted) return null;
+
+  const row = await queryOne<NotificationRow>(
+    `SELECT
+      n.id, n.recipient_id, n.sender_id, n.type, n.post_id, n.channel_id,
+      n.is_read, n.created_at,
+      u.full_name AS sender_full_name,
+      u.username AS sender_username,
+      u.profile_image AS sender_profile_image,
+      p.content AS post_content,
+      c.name AS channel_name
+    FROM notifications n
+    JOIN users u ON u.id = n.sender_id
+    LEFT JOIN posts p ON p.id = n.post_id
+    LEFT JOIN channels c ON c.id = n.channel_id
+    WHERE n.id = $1`,
+    [inserted.id]
+  );
 
   if (!row) return null;
   const dto = mapRowToDTO(row);
@@ -106,26 +107,28 @@ export function createNotification(params: {
   return dto;
 }
 
-export function listNotificationsForUser(userId: number, limit = 50): NotificationDTO[] {
-  const rows = db
-    .prepare(
-      `SELECT
-        n.id, n.recipient_id, n.sender_id, n.type, n.post_id, n.channel_id,
-        n.is_read, n.created_at,
-        u.full_name AS sender_full_name,
-        u.username AS sender_username,
-        u.profile_image AS sender_profile_image,
-        p.content AS post_content,
-        c.name AS channel_name
-      FROM notifications n
-      JOIN users u ON u.id = n.sender_id
-      LEFT JOIN posts p ON p.id = n.post_id
-      LEFT JOIN channels c ON c.id = n.channel_id
-      WHERE n.recipient_id = ?
-      ORDER BY n.created_at DESC, n.id DESC
-      LIMIT ?`
-    )
-    .all(userId, limit) as NotificationRow[];
+export async function listNotificationsForUser(
+  userId: number,
+  limit = 50
+): Promise<NotificationDTO[]> {
+  const rows = await queryAll<NotificationRow>(
+    `SELECT
+      n.id, n.recipient_id, n.sender_id, n.type, n.post_id, n.channel_id,
+      n.is_read, n.created_at,
+      u.full_name AS sender_full_name,
+      u.username AS sender_username,
+      u.profile_image AS sender_profile_image,
+      p.content AS post_content,
+      c.name AS channel_name
+    FROM notifications n
+    JOIN users u ON u.id = n.sender_id
+    LEFT JOIN posts p ON p.id = n.post_id
+    LEFT JOIN channels c ON c.id = n.channel_id
+    WHERE n.recipient_id = $1
+    ORDER BY n.created_at DESC, n.id DESC
+    LIMIT $2`,
+    [userId, limit]
+  );
 
   return rows.map(mapRowToDTO);
 }

@@ -6,6 +6,7 @@ import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
 import {
   CLIENT_DIST_DIR,
+  DATABASE_URL,
   HOST,
   LOADED_ENV_PATH,
   PORT,
@@ -22,8 +23,6 @@ import commentsRoutes from './routes/commentsRoutes';
 import usersRoutes from './routes/usersRoutes';
 import notificationsRoutes from './routes/notificationsRoutes';
 import channelsRoutes from './routes/channelsRoutes';
-
-initializeDatabase();
 
 const app = express();
 const httpServer = http.createServer(app);
@@ -54,7 +53,7 @@ app.use(
 
 // Public health & local-network discovery endpoint
 app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'ok', app: 'Meshly' });
+  res.status(200).json({ status: 'ok', app: 'Meshly', database: 'neon-postgres' });
 });
 
 app.get('/api/network-info', (_req, res) => {
@@ -93,27 +92,41 @@ if (fs.existsSync(CLIENT_DIST_DIR)) {
 
 app.use(errorHandler);
 
-const cleanupTimer = setInterval(cleanupExpiredSessions, 60 * 60 * 1000);
+const cleanupTimer = setInterval(() => {
+  void cleanupExpiredSessions().catch((err) => {
+    console.error('[DB] Session cleanup failed:', err);
+  });
+}, 60 * 60 * 1000);
 cleanupTimer.unref();
 
-httpServer.listen(PORT, HOST, () => {
-  const addresses = getLocalIPv4Addresses(PORT);
-  const missingEnv = getMissingEmailEnvVars();
-  console.log('\n====================================================');
-  console.log('  Meshly — Bring what matters together.');
-  console.log('====================================================');
-  console.log(`  Env file      : ${LOADED_ENV_PATH ?? 'Not found (.env missing)'}`);
-  if (missingEnv.length > 0) {
-    console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);
-  }
-  console.log(`  Local machine : http://localhost:${PORT}`);
-  if (addresses.length > 0) {
-    console.log('  LAN / Hotspot addresses for mobile devices:');
-    for (const addr of addresses) {
-      console.log(`    • ${addr.url}  (${addr.interfaceName})`);
+async function bootstrap(): Promise<void> {
+  await initializeDatabase();
+
+  httpServer.listen(PORT, HOST, () => {
+    const addresses = getLocalIPv4Addresses(PORT);
+    const missingEnv = getMissingEmailEnvVars();
+    console.log('\n====================================================');
+    console.log('  Meshly — Bring what matters together.');
+    console.log('====================================================');
+    console.log(`  Env file      : ${LOADED_ENV_PATH ?? 'Not found (.env missing)'}`);
+    console.log(`  Database      : ${DATABASE_URL ? 'Neon Lakebase Postgres (configured)' : 'MISSING DATABASE_URL'}`);
+    if (missingEnv.length > 0) {
+      console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);
     }
-  } else {
-    console.log('  No external IPv4 network interface detected.');
-  }
-  console.log('====================================================\n');
+    console.log(`  Local machine : http://localhost:${PORT}`);
+    if (addresses.length > 0) {
+      console.log('  LAN / Hotspot addresses for mobile devices:');
+      for (const addr of addresses) {
+        console.log(`    • ${addr.url}  (${addr.interfaceName})`);
+      }
+    } else {
+      console.log('  No external IPv4 network interface detected.');
+    }
+    console.log('====================================================\n');
+  });
+}
+
+bootstrap().catch((err) => {
+  console.error('Failed to start Meshly server:', err);
+  process.exit(1);
 });
