@@ -116,7 +116,7 @@ export function RegisterPage() {
     setSubmitting(true);
     try {
       await verifyRegistrationCode(verifiedEmail, cleaned);
-      showToast('Email verified! Welcome to Meshly!', 'success');
+      showToast('Login successful', 'success');
       navigate('/feed');
     } catch (err) {
       if (err instanceof ApiError && (err.code === 'EMAIL_EXISTS' || err.code === 'USERNAME_EXISTS')) {

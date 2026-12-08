@@ -7,10 +7,14 @@ export const SERVER_DIR = path.resolve(__dirname, '..', '..');
 
 const rootEnvPath = path.join(ROOT_DIR, '.env');
 const serverEnvPath = path.join(SERVER_DIR, '.env');
+
+export let LOADED_ENV_PATH: string | null = null;
 if (fs.existsSync(rootEnvPath)) {
-  dotenv.config({ path: rootEnvPath });
+  dotenv.config({ path: rootEnvPath, override: true });
+  LOADED_ENV_PATH = rootEnvPath;
 } else if (fs.existsSync(serverEnvPath)) {
-  dotenv.config({ path: serverEnvPath });
+  dotenv.config({ path: serverEnvPath, override: true });
+  LOADED_ENV_PATH = serverEnvPath;
 }
 
 export const DATABASE_DIR = path.join(ROOT_DIR, 'database');
@@ -31,13 +35,44 @@ export const CODE_HASH_SECRET = (process.env.CODE_HASH_SECRET || '').trim();
 export const SMTP_HOST = (process.env.SMTP_HOST || '').trim();
 export const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
 export const SMTP_SECURE =
-  process.env.SMTP_SECURE !== undefined
+  process.env.SMTP_SECURE !== undefined && process.env.SMTP_SECURE.trim() !== ''
     ? process.env.SMTP_SECURE.trim().toLowerCase() === 'true'
     : SMTP_PORT === 465;
-export const SMTP_USER = (process.env.SMTP_USER || '').trim();
-export const SMTP_PASS = process.env.SMTP_PASS || '';
-export const MAIL_FROM_NAME = (process.env.MAIL_FROM_NAME || 'Meshly').trim();
-export const MAIL_FROM_ADDRESS = (process.env.MAIL_FROM_ADDRESS || SMTP_USER).trim();
+export const SMTP_USER = (process.env.SMTP_USER || '').replace(/['"]/g, '').trim();
+export const SMTP_PASS = (process.env.SMTP_PASS || '')
+  .replace(/['"]/g, '')
+  .replace(/\s+/g, '');
+export const MAIL_FROM_NAME = (process.env.MAIL_FROM_NAME || '').replace(/['"]/g, '').trim() || 'Meshly';
+export const MAIL_FROM_ADDRESS = (process.env.MAIL_FROM_ADDRESS || SMTP_USER)
+  .replace(/['"]/g, '')
+  .trim();
+
+const PLACEHOLDER_VALUES = new Set([
+  'replace-with-a-64-char-random-hex-secret',
+  'your-email@gmail.com',
+  'your-gmail@gmail.com',
+  'your-16-char-app-password',
+]);
+
+export function getMissingEmailEnvVars(): string[] {
+  const missing: string[] = [];
+  const check = (name: string, val: string | undefined) => {
+    const trimmed = (val || '').trim();
+    if (!trimmed || PLACEHOLDER_VALUES.has(trimmed)) {
+      missing.push(name);
+    }
+  };
+
+  check('CODE_HASH_SECRET', CODE_HASH_SECRET);
+  check('SMTP_HOST', SMTP_HOST);
+  check('SMTP_PORT', process.env.SMTP_PORT);
+  check('SMTP_SECURE', process.env.SMTP_SECURE);
+  check('SMTP_USER', SMTP_USER);
+  check('SMTP_PASS', SMTP_PASS);
+  check('MAIL_FROM_NAME', process.env.MAIL_FROM_NAME);
+  check('MAIL_FROM_ADDRESS', MAIL_FROM_ADDRESS);
+  return missing;
+}
 
 export const MAX_IMAGE_SIZE_BYTES = 5 * 1024 * 1024; // 5 MB
 export const ALLOWED_IMAGE_MIME_TYPES = new Set([

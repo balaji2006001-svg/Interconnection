@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "build": "tsc",
     "migrate": "tsx src/database/migrate.ts",
+    "test-email": "tsx src/scripts/testEmail.ts",
     "start": "node dist/server.js"
   },
   "dependencies": {

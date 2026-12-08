@@ -4,7 +4,14 @@ import http from 'http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { CLIENT_DIST_DIR, HOST, PORT, UPLOADS_DIR } from './config/env';
+import {
+  CLIENT_DIST_DIR,
+  HOST,
+  LOADED_ENV_PATH,
+  PORT,
+  UPLOADS_DIR,
+  getMissingEmailEnvVars,
+} from './config/env';
 import { getLocalIPv4Addresses } from './config/network';
 import { cleanupExpiredSessions, initializeDatabase } from './database/db';
 import { initializeSocketIO } from './socket/socketManager';
@@ -91,9 +98,14 @@ cleanupTimer.unref();
 
 httpServer.listen(PORT, HOST, () => {
   const addresses = getLocalIPv4Addresses(PORT);
+  const missingEnv = getMissingEmailEnvVars();
   console.log('\n====================================================');
   console.log('  Meshly — Bring what matters together.');
   console.log('====================================================');
+  console.log(`  Env file      : ${LOADED_ENV_PATH ?? 'Not found (.env missing)'}`);
+  if (missingEnv.length > 0) {
+    console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);
+  }
   console.log(`  Local machine : http://localhost:${PORT}`);
   if (addresses.length > 0) {
     console.log('  LAN / Hotspot addresses for mobile devices:');

@@ -385,7 +385,7 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
       email
     );
     res.status(400).json({
-      error: 'Verification code has expired. Please request a new code.',
+      error: 'Code expired, please request a new one',
     });
     return;
   }
@@ -400,7 +400,7 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
         `UPDATE pending_registrations SET wrong_attempts = ?, code_hash = NULL WHERE email = ? COLLATE NOCASE`
       ).run(nextWrong, email);
       res.status(400).json({
-        error: 'Too many wrong attempts. This code has been invalidated—please request a new code.',
+        error: 'Incorrect code. Too many wrong attempts—please request a new code.',
       });
       return;
     }
@@ -409,7 +409,7 @@ export function verifyRegistrationCode(req: Request, res: Response): void {
       `UPDATE pending_registrations SET wrong_attempts = ? WHERE email = ? COLLATE NOCASE`
     ).run(nextWrong, email);
     res.status(400).json({
-      error: `Incorrect verification code. ${MAX_CODE_WRONG_ATTEMPTS - nextWrong} attempt(s) remaining.`,
+      error: 'Incorrect code',
     });
     return;
   }
