@@ -4,14 +4,23 @@ import {
   getCurrentUser,
   login,
   logout,
-  register,
+  requestRegistrationCode,
+  resendRegistrationCode,
+  verifyRegistrationCode,
 } from '../controllers/authController';
 import { requireAuth } from '../middleware/auth';
-import { authRateLimiter } from '../middleware/rateLimit';
+import {
+  authRateLimiter,
+  emailSendRateLimiter,
+  emailVerifyRateLimiter,
+} from '../middleware/rateLimit';
 
 const router = Router();
 
-router.post('/register', authRateLimiter, register);
+router.post('/register/request-code', emailSendRateLimiter, requestRegistrationCode);
+router.post('/register/resend-code', emailSendRateLimiter, resendRegistrationCode);
+router.post('/register/verify-code', emailVerifyRateLimiter, verifyRegistrationCode);
+
 router.post('/login', authRateLimiter, login);
 router.post('/logout', requireAuth, logout);
 router.get('/me', requireAuth, getCurrentUser);

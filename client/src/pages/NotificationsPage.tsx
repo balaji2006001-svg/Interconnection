@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, MessageCircle, UserPlus, CheckCheck } from 'lucide-react';
+import { Heart, MessageCircle, UserPlus, CheckCheck, Lock, CheckCircle2, XCircle } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
@@ -140,15 +140,27 @@ export function NotificationsPage() {
           <div className="space-y-2.5">
             {notifications.map((notif) => {
               const targetUrl =
-                notif.type === 'follow' || !notif.post_id
-                  ? `/users/${notif.sender_id}`
-                  : `/posts/${notif.post_id}`;
+                notif.type === 'channel_join_request' || notif.type === 'channel_join_approved'
+                  ? notif.channel_id
+                    ? `/channels/${notif.channel_id}`
+                    : '/channels'
+                  : notif.type === 'channel_join_rejected'
+                    ? '/channels'
+                    : notif.type === 'follow' || !notif.post_id
+                      ? `/users/${notif.sender_id}`
+                      : `/posts/${notif.post_id}`;
 
               const icon =
                 notif.type === 'like' ? (
                   <Heart className="w-4 h-4 text-rose-500 fill-current" />
                 ) : notif.type === 'comment' ? (
                   <MessageCircle className="w-4 h-4 text-indigo-500" />
+                ) : notif.type === 'channel_join_request' ? (
+                  <Lock className="w-4 h-4 text-amber-500" />
+                ) : notif.type === 'channel_join_approved' ? (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-500" />
+                ) : notif.type === 'channel_join_rejected' ? (
+                  <XCircle className="w-4 h-4 text-rose-500" />
                 ) : (
                   <UserPlus className="w-4 h-4 text-emerald-500" />
                 );
@@ -158,7 +170,13 @@ export function NotificationsPage() {
                   ? 'liked your post'
                   : notif.type === 'comment'
                     ? 'commented on your post'
-                    : 'started following you';
+                    : notif.type === 'channel_join_request'
+                      ? `requested to join ${notif.channel_name || 'your private channel'}`
+                      : notif.type === 'channel_join_approved'
+                        ? `approved your request to join ${notif.channel_name || 'the private channel'}`
+                        : notif.type === 'channel_join_rejected'
+                          ? 'declined your request to join a private channel'
+                          : 'started following you';
 
               return (
                 <Link

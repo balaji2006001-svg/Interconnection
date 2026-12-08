@@ -55,8 +55,16 @@ export interface NotificationItem {
   id: number;
   recipient_id: number;
   sender_id: number;
-  type: 'like' | 'comment' | 'follow';
+  type:
+    | 'like'
+    | 'comment'
+    | 'follow'
+    | 'channel_join_request'
+    | 'channel_join_approved'
+    | 'channel_join_rejected';
   post_id: number | null;
+  channel_id: number | null;
+  channel_name: string | null;
   is_read: boolean;
   created_at: string;
   sender: AuthorSummary;
@@ -76,17 +84,20 @@ export interface NetworkInfo {
 }
 
 export type ChannelVisibility = 'public' | 'private';
-export type ChannelMemberRole = 'owner' | 'member';
+export type ChannelMemberRole = 'owner' | 'admin' | 'member';
 
 export interface Channel {
   id: number;
   name: string;
   description: string;
   visibility: ChannelVisibility;
+  channel_code: string | null;
+  has_password: boolean;
   owner_id: number;
   created_at: string;
   members_count: number;
   online_count: number;
+  pending_requests_count: number;
   is_member: boolean;
   my_role: ChannelMemberRole | null;
   owner: AuthorSummary;
@@ -112,11 +123,21 @@ export interface ChannelMessage {
   author: AuthorSummary;
 }
 
-export interface ChannelInvite {
+export interface ChannelJoinRequest {
   id: number;
   channel_id: number;
-  token: string;
-  expires_at: string | null;
-  revoked: boolean;
+  user_id: number;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   created_at: string;
+  reviewed_at: string | null;
+  user: AuthorSummary;
+}
+
+export interface MyJoinRequest {
+  id: number;
+  channel_id: number | null;
+  channel_name: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled';
+  created_at: string;
+  reviewed_at: string | null;
 }

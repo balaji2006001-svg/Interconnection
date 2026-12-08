@@ -1,10 +1,11 @@
 import {
   Channel,
-  ChannelInvite,
+  ChannelJoinRequest,
   ChannelMember,
   ChannelMessage,
   ChannelVisibility,
   Comment,
+  MyJoinRequest,
   NetworkInfo,
   NotificationItem,
   Post,
@@ -14,9 +15,13 @@ import {
 
 export class ApiError extends Error {
   status: number;
-  constructor(message: string, status: number) {
+  code?: string;
+  retryAfterSeconds?: number;
+  constructor(message: string, status: number, code?: string, retryAfterSeconds?: number) {
     super(message);
     this.status = status;
+    this.code = code;
+    this.retryAfterSeconds = retryAfterSeconds;
   }
 }
 
@@ -39,7 +44,12 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw new ApiError(data.error || 'Request failed. Please try again.', response.status);
+    throw new ApiError(
+      data.error || 'Request failed. Please try again.',
+      response.status,
+      data.code,
+      data.retryAfterSeconds
+    );
   }
 
   return data as T;
@@ -49,15 +59,37 @@ export const api = {
   // Network info
   getNetworkInfo: () => apiFetch<NetworkInfo>('/api/network-info'),
 
-  // Auth
-  register: (payload: {
+  // Auth & Email Verification
+  requestRegistrationCode: (payload: {
     full_name: string;
     username: string;
     email: string;
     password: string;
     confirm_password: string;
   }) =>
-    apiFetch<{ user: User }>('/api/auth/register', {
+    apiFetch<{
+      message: string;
+      email: string;
+      expiresInSeconds: number;
+      resendCooldownSeconds: number;
+    }>('/api/auth/register/request-code', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  resendRegistrationCode: (email: string) =>
+    apiFetch<{
+      message: string;
+      email: string;
+      expiresInSeconds: number;
+      resendCooldownSeconds: number;
+    }>('/api/auth/register/resend-code', {
+      method: 'POST',
+      body: JSON.stringify({ email }),
+    }),
+
+  verifyRegistrationCode: (payload: { email: string; code: string }) =>
+    apiFetch<{ user: User }>('/api/auth/register/verify-code', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
@@ -197,6 +229,7 @@ export const api = {
     name: string;
     description: string;
     visibility: ChannelVisibility;
+    password?: string;
   }) =>
     apiFetch<{ channel: Channel }>('/api/channels', {
       method: 'POST',
@@ -210,12 +243,12 @@ export const api = {
       online_count: number;
       online_user_ids: number[];
       messages: ChannelMessage[];
-      invites: ChannelInvite[];
+      joinRequests: ChannelJoinRequest[];
     }>(`/api/channels/${channelId}`),
 
   updateChannel: (
     channelId: number,
-    payload: { name?: string; description?: string; visibility?: ChannelVisibility }
+    payload: { name?: string; description?: string; visibility?: ChannelVisibility; password?: string }
   ) =>
     apiFetch<{ channel: Channel }>(`/api/channels/${channelId}`, {
       method: 'PUT',
@@ -232,10 +265,50 @@ export const api = {
       method: 'POST',
     }),
 
-  joinChannelByInvite: (token: string) =>
-    apiFetch<{ channel: Channel }>(`/api/channels/join/${encodeURIComponent(token)}`, {
+  requestJoinPrivateChannel: (payload: { channel_code: string; password: string }) =>
+    apiFetch<{ message: string; request: MyJoinRequest }>('/api/channels/request-join', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getMyJoinRequests: () =>
+    apiFetch<{ requests: MyJoinRequest[] }>('/api/channels/my-requests'),
+
+  cancelMyJoinRequest: (requestId: number) =>
+    apiFetch<{ message: string }>(`/api/channels/my-requests/${requestId}`, {
+      method: 'DELETE',
+    }),
+
+  getChannelJoinRequests: (channelId: number) =>
+    apiFetch<{ requests: ChannelJoinRequest[] }>(`/api/channels/${channelId}/requests`),
+
+  approveChannelJoinRequest: (channelId: number, requestId: number) =>
+    apiFetch<{
+      message: string;
+      members: ChannelMember[];
+      online_count: number;
+      joinRequests: ChannelJoinRequest[];
+    }>(`/api/channels/${channelId}/requests/${requestId}/approve`, {
       method: 'POST',
     }),
+
+  rejectChannelJoinRequest: (channelId: number, requestId: number) =>
+    apiFetch<{ message: string; joinRequests: ChannelJoinRequest[] }>(
+      `/api/channels/${channelId}/requests/${requestId}/reject`,
+      { method: 'POST' }
+    ),
+
+  changeChannelPassword: (channelId: number, password: string) =>
+    apiFetch<{ message: string; channel: Channel }>(`/api/channels/${channelId}/password`, {
+      method: 'PUT',
+      body: JSON.stringify({ password }),
+    }),
+
+  regenerateChannelCode: (channelId: number) =>
+    apiFetch<{ message: string; channel_code: string; channel: Channel }>(
+      `/api/channels/${channelId}/regenerate-code`,
+      { method: 'POST' }
+    ),
 
   leaveChannel: (channelId: number) =>
     apiFetch<{ message: string }>(`/api/channels/${channelId}/leave`, {
@@ -256,16 +329,6 @@ export const api = {
 
   deleteChannelMessage: (channelId: number, messageId: number) =>
     apiFetch<{ message: string }>(`/api/channels/${channelId}/messages/${messageId}`, {
-      method: 'DELETE',
-    }),
-
-  createChannelInvite: (channelId: number) =>
-    apiFetch<{ invite: ChannelInvite }>(`/api/channels/${channelId}/invites`, {
-      method: 'POST',
-    }),
-
-  revokeChannelInvite: (channelId: number, inviteId: number) =>
-    apiFetch<{ message: string }>(`/api/channels/${channelId}/invites/${inviteId}`, {
       method: 'DELETE',
     }),
 };

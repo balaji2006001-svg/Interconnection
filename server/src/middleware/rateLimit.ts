@@ -10,6 +10,26 @@ export const authRateLimiter = rateLimit({
   },
 });
 
+export const emailSendRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many verification code requests from this IP. Please wait a few minutes and try again.',
+  },
+});
+
+export const emailVerifyRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 25,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many verification attempts from this IP. Please wait a few minutes and try again.',
+  },
+});
+
 export const writeRateLimiter = rateLimit({
   windowMs: 60 * 1000, // 1 minute
   max: 120,

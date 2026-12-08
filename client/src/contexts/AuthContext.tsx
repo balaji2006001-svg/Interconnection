@@ -8,13 +8,7 @@ interface AuthContextValue {
   setUser: React.Dispatch<React.SetStateAction<User | null>>;
   refreshUser: () => Promise<void>;
   login: (identifier: string, password: string) => Promise<User>;
-  register: (payload: {
-    full_name: string;
-    username: string;
-    email: string;
-    password: string;
-    confirm_password: string;
-  }) => Promise<User>;
+  verifyRegistrationCode: (email: string, code: string) => Promise<User>;
   logout: () => Promise<void>;
 }
 
@@ -45,20 +39,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return data.user;
   }, []);
 
-  const register = useCallback(
-    async (payload: {
-      full_name: string;
-      username: string;
-      email: string;
-      password: string;
-      confirm_password: string;
-    }) => {
-      const data = await api.register(payload);
-      setUser(data.user);
-      return data.user;
-    },
-    []
-  );
+  const verifyRegistrationCode = useCallback(async (email: string, code: string) => {
+    const data = await api.verifyRegistrationCode({ email, code });
+    setUser(data.user);
+    return data.user;
+  }, []);
 
   const logout = useCallback(async () => {
     try {
@@ -70,7 +55,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider
-      value={{ user, loading, setUser, refreshUser, login, register, logout }}
+      value={{ user, loading, setUser, refreshUser, login, verifyRegistrationCode, logout }}
     >
       {children}
     </AuthContext.Provider>

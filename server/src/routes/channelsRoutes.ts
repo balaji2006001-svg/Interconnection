@@ -1,21 +1,25 @@
 import { Router } from 'express';
 import {
+  approveChannelJoinRequest,
+  cancelMyJoinRequest,
+  changeChannelPassword,
   createChannel,
-  createChannelInvite,
   deleteChannel,
   deleteChannelMessage,
   getChannelDetails,
-  getChannelInvites,
+  getChannelJoinRequests,
   getChannelMembers,
   getChannelMessages,
   getChannelOnlineStatus,
   getChannels,
-  joinChannelByInvite,
+  getMyJoinRequests,
   joinPublicChannel,
   leaveChannel,
   postChannelMessage,
+  regenerateChannelCode,
+  rejectChannelJoinRequest,
   removeChannelMember,
-  revokeChannelInvite,
+  requestJoinPrivateChannel,
   serveChannelMedia,
   updateChannel,
 } from '../controllers/channelsController';
@@ -23,6 +27,7 @@ import { requireAuth } from '../middleware/auth';
 import {
   requireChannelMember,
   requireChannelOwner,
+  requireChannelOwnerOrAdmin,
   requireChannelReadAccess,
 } from '../middleware/channelAuth';
 import { writeRateLimiter } from '../middleware/rateLimit';
@@ -34,7 +39,11 @@ router.use(requireAuth);
 
 router.get('/', getChannels);
 router.post('/', writeRateLimiter, createChannel);
-router.post('/join/:token', writeRateLimiter, joinChannelByInvite);
+
+// Private channel join request flow (replaces invite links)
+router.post('/request-join', writeRateLimiter, requestJoinPrivateChannel);
+router.get('/my-requests', getMyJoinRequests);
+router.delete('/my-requests/:requestId', writeRateLimiter, cancelMyJoinRequest);
 
 router.get('/:id', requireChannelReadAccess, getChannelDetails);
 router.put('/:id', writeRateLimiter, requireChannelOwner, updateChannel);
@@ -42,6 +51,13 @@ router.delete('/:id', writeRateLimiter, requireChannelOwner, deleteChannel);
 
 router.post('/:id/join', writeRateLimiter, joinPublicChannel);
 router.post('/:id/leave', writeRateLimiter, requireChannelMember, leaveChannel);
+
+router.put('/:id/password', writeRateLimiter, requireChannelOwner, changeChannelPassword);
+router.post('/:id/regenerate-code', writeRateLimiter, requireChannelOwner, regenerateChannelCode);
+
+router.get('/:id/requests', requireChannelOwnerOrAdmin, getChannelJoinRequests);
+router.post('/:id/requests/:requestId/approve', writeRateLimiter, requireChannelOwnerOrAdmin, approveChannelJoinRequest);
+router.post('/:id/requests/:requestId/reject', writeRateLimiter, requireChannelOwnerOrAdmin, rejectChannelJoinRequest);
 
 router.get('/:id/members', requireChannelReadAccess, getChannelMembers);
 router.delete('/:id/members/:userId', writeRateLimiter, requireChannelOwner, removeChannelMember);
@@ -56,10 +72,6 @@ router.post(
   postChannelMessage
 );
 router.delete('/:id/messages/:messageId', writeRateLimiter, requireChannelMember, deleteChannelMessage);
-
-router.get('/:id/invites', requireChannelOwner, getChannelInvites);
-router.post('/:id/invites', writeRateLimiter, requireChannelOwner, createChannelInvite);
-router.delete('/:id/invites/:inviteId', writeRateLimiter, requireChannelOwner, revokeChannelInvite);
 
 router.get('/:id/media/:filename', requireChannelReadAccess, serveChannelMedia);
 

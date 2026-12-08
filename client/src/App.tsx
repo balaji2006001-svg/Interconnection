@@ -18,7 +18,6 @@ import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ChannelsPage } from './pages/ChannelsPage';
 import { ChannelDetailPage } from './pages/ChannelDetailPage';
-import { ChannelJoinPage } from './pages/ChannelJoinPage';
 import { AboutPage } from './pages/AboutPage';
 import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 
@@ -141,14 +140,6 @@ function AppRoutes() {
         element={
           <ProtectedRoute>
             <ChannelsPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route
-        path="/channels/join/:token"
-        element={
-          <ProtectedRoute>
-            <ChannelJoinPage />
           </ProtectedRoute>
         }
       />

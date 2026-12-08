@@ -105,7 +105,13 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           ? 'liked your post'
           : notif.type === 'comment'
             ? 'commented on your post'
-            : 'started following you';
+            : notif.type === 'follow'
+              ? 'started following you'
+              : notif.type === 'channel_join_request'
+                ? `requested to join ${notif.channel_name || 'your private channel'}`
+                : notif.type === 'channel_join_approved'
+                  ? `approved your request to join ${notif.channel_name || 'the private channel'}`
+                  : 'declined your private channel join request';
       showToast(`@${notif.sender.username} ${actionText}`, 'info');
     });
 

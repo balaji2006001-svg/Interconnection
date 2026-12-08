@@ -1,19 +1,27 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  AlertTriangle,
   ArrowLeft,
   Check,
+  CheckCircle2,
   Copy,
+  Eye,
+  EyeOff,
   Globe,
   ImagePlus,
   KeyRound,
   Lock,
   LogOut,
+  RefreshCw,
   Send,
+  Shield,
   Trash2,
+  UserCheck,
   UserMinus,
   Users as UsersIcon,
   X,
+  XCircle,
 } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
@@ -23,7 +31,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
-import { Channel, ChannelInvite, ChannelMember, ChannelMessage } from '../types';
+import { Channel, ChannelJoinRequest, ChannelMember, ChannelMessage } from '../types';
 import { copyToClipboard, formatRelativeTime } from '../utils/format';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
@@ -39,13 +47,20 @@ export function ChannelDetailPage() {
   const [channel, setChannel] = useState<Channel | null>(null);
   const [members, setMembers] = useState<ChannelMember[]>([]);
   const [messages, setMessages] = useState<ChannelMessage[]>([]);
-  const [invites, setInvites] = useState<ChannelInvite[]>([]);
+  const [joinRequests, setJoinRequests] = useState<ChannelJoinRequest[]>([]);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
 
   const [showMembersPanel, setShowMembersPanel] = useState(false);
-  const [showInvitesPanel, setShowInvitesPanel] = useState(false);
-  const [copiedToken, setCopiedToken] = useState<string | null>(null);
+  const [showRequestsPanel, setShowRequestsPanel] = useState(false);
+  const [showSecurityPanel, setShowSecurityPanel] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  // Owner security controls
+  const [newPassword, setNewPassword] = useState('');
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [savingPassword, setSavingPassword] = useState(false);
+  const [regeneratingCode, setRegeneratingCode] = useState(false);
 
   // Message composer
   const [text, setText] = useState('');
@@ -73,7 +88,7 @@ export function ChannelDetailPage() {
             ? prev
             : res.messages
         );
-        setInvites(res.invites);
+        setJoinRequests(res.joinRequests || []);
         setNotFound(false);
       } catch {
         setChannel(null);
@@ -116,6 +131,12 @@ export function ChannelDetailPage() {
       );
     };
 
+    const onRequestsUpdated = (payload: { channelId: number }) => {
+      if (payload.channelId === channelId) {
+        loadChannel(true);
+      }
+    };
+
     const onChannelUpdated = (payload: { channel: Channel }) => {
       if (payload.channel?.id === channelId) {
         setChannel(payload.channel);
@@ -138,6 +159,7 @@ export function ChannelDetailPage() {
     socket.on('channel_message', onMessage);
     socket.on('channel_message_deleted', onMessageDeleted);
     socket.on('channel_members_updated', onMembersUpdated);
+    socket.on('channel_requests_updated', onRequestsUpdated);
     socket.on('channel_updated', onChannelUpdated);
     socket.on('channel_removed', onRemovedOrDeleted);
     socket.on('channel_deleted', onRemovedOrDeleted);
@@ -148,6 +170,7 @@ export function ChannelDetailPage() {
       socket.off('channel_message', onMessage);
       socket.off('channel_message_deleted', onMessageDeleted);
       socket.off('channel_members_updated', onMembersUpdated);
+      socket.off('channel_requests_updated', onRequestsUpdated);
       socket.off('channel_updated', onChannelUpdated);
       socket.off('channel_removed', onRemovedOrDeleted);
       socket.off('channel_deleted', onRemovedOrDeleted);
@@ -268,43 +291,83 @@ export function ChannelDetailPage() {
     }
   };
 
-  const handleCreateInvite = async () => {
+  const handleApproveRequest = async (requestId: number, username: string) => {
     try {
-      const res = await api.createChannelInvite(channelId);
-      setInvites((prev) => [res.invite, ...prev]);
-      const url = `${window.location.origin}/channels/join/${res.invite.token}`;
-      if (await copyToClipboard(url)) {
-        setCopiedToken(res.invite.token);
-        showToast('Invite link created and copied!', 'success');
-        setTimeout(() => setCopiedToken(null), 2000);
-      } else {
-        showToast('Invite link created!', 'success');
-      }
+      const res = await api.approveChannelJoinRequest(channelId, requestId);
+      setMembers(res.members);
+      setJoinRequests(res.joinRequests);
+      setChannel((prev) =>
+        prev
+          ? {
+              ...prev,
+              members_count: res.members.length,
+              pending_requests_count: res.joinRequests.length,
+            }
+          : prev
+      );
+      showToast(`Approved @${username}.`, 'success');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not create invite.', 'error');
+      showToast(err instanceof Error ? err.message : 'Could not approve request.', 'error');
     }
   };
 
-  const handleRevokeInvite = async (inviteId: number) => {
+  const handleRejectRequest = async (requestId: number, username: string) => {
     try {
-      await api.revokeChannelInvite(channelId, inviteId);
-      setInvites((prev) => prev.filter((inv) => inv.id !== inviteId));
-      showToast('Invite revoked.', 'info');
+      const res = await api.rejectChannelJoinRequest(channelId, requestId);
+      setJoinRequests(res.joinRequests);
+      setChannel((prev) =>
+        prev ? { ...prev, pending_requests_count: res.joinRequests.length } : prev
+      );
+      showToast(`Rejected @${username}.`, 'info');
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Could not revoke invite.', 'error');
+      showToast(err instanceof Error ? err.message : 'Could not reject request.', 'error');
     }
   };
 
-  const handleCopyInvite = async (token: string) => {
-    const url = `${window.location.origin}/channels/join/${token}`;
-    if (await copyToClipboard(url)) {
-      setCopiedToken(token);
-      showToast('Invite link copied!', 'success');
-      setTimeout(() => setCopiedToken(null), 2000);
+  const handleCopyCode = async (code: string) => {
+    if (await copyToClipboard(code)) {
+      setCopiedCode(true);
+      showToast('Channel Code copied!', 'success');
+      setTimeout(() => setCopiedCode(false), 2000);
+    }
+  };
+
+  const handleRegenerateCode = async () => {
+    setRegeneratingCode(true);
+    try {
+      const res = await api.regenerateChannelCode(channelId);
+      setChannel(res.channel);
+      showToast(res.message, 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not regenerate code.', 'error');
+    } finally {
+      setRegeneratingCode(false);
+    }
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newPassword.length < 6) {
+      showToast('Channel password must be at least 6 characters.', 'error');
+      return;
+    }
+
+    setSavingPassword(true);
+    try {
+      const res = await api.changeChannelPassword(channelId, newPassword);
+      setChannel(res.channel);
+      setNewPassword('');
+      setShowNewPassword(false);
+      showToast('Channel password updated. Old password no longer works.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not update password.', 'error');
+    } finally {
+      setSavingPassword(false);
     }
   };
 
   const isOwner = channel?.my_role === 'owner';
+  const isOwnerOrAdmin = channel?.my_role === 'owner' || channel?.my_role === 'admin';
 
   return (
     <AppLayout>
@@ -323,10 +386,27 @@ export function ChannelDetailPage() {
         ) : notFound || !channel ? (
           <EmptyState
             title="Channel not found"
-            description="This channel does not exist or is private and requires an invitation."
+            description="This channel does not exist or is private and requires approval."
           />
         ) : (
           <>
+            {/* Missing password warning for legacy private channels */}
+            {isOwner && channel.visibility === 'private' && !channel.has_password && (
+              <div className="p-4 rounded-2xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 flex items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-800 dark:text-amber-200">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>Set a password so people can request to join.</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowSecurityPanel(true)}
+                  className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-amber-600 text-white hover:bg-amber-700 shrink-0"
+                >
+                  Set Password
+                </button>
+              </div>
+            )}
+
             {/* Channel Header */}
             <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 sm:p-5 shadow-sm space-y-3">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -375,14 +455,30 @@ export function ChannelDetailPage() {
                     Members ({enrichedMembers.length})
                   </button>
 
-                  {isOwner && (
+                  {isOwnerOrAdmin && channel.visibility === 'private' && (
                     <button
                       type="button"
-                      onClick={() => setShowInvitesPanel((p) => !p)}
+                      onClick={() => setShowRequestsPanel((p) => !p)}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 hover:bg-amber-100"
+                    >
+                      <UserCheck className="w-3.5 h-3.5" />
+                      Join Requests
+                      {joinRequests.length > 0 && (
+                        <span className="px-1.5 py-0.2 rounded-full bg-amber-600 text-white text-[10px] font-bold">
+                          {joinRequests.length}
+                        </span>
+                      )}
+                    </button>
+                  )}
+
+                  {isOwner && channel.visibility === 'private' && (
+                    <button
+                      type="button"
+                      onClick={() => setShowSecurityPanel((p) => !p)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#1F7A7A] text-white hover:bg-[#196666]"
                     >
-                      <KeyRound className="w-3.5 h-3.5" />
-                      Invites
+                      <Shield className="w-3.5 h-3.5" />
+                      Security
                     </button>
                   )}
 
@@ -410,71 +506,159 @@ export function ChannelDetailPage() {
               </div>
             </div>
 
-            {/* Owner Invites Panel */}
-            {isOwner && showInvitesPanel && (
+            {/* Owner/Admin Join Requests Panel */}
+            {isOwnerOrAdmin && channel.visibility === 'private' && showRequestsPanel && (
               <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 shadow-sm space-y-3 animate-fade-slide-up">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-bold">Channel Invite Links</h2>
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Share an invite link to let someone join this channel
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleCreateInvite}
-                    className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#1F7A7A] text-white hover:bg-[#196666]"
-                  >
-                    + Create Invite Link
-                  </button>
-                </div>
+                <h2 className="text-sm font-bold flex items-center gap-2">
+                  <UserCheck className="w-4 h-4 text-[#1F7A7A]" />
+                  Join Requests ({joinRequests.length})
+                </h2>
 
-                {invites.length === 0 ? (
+                {joinRequests.length === 0 ? (
                   <p className="text-xs text-slate-500 dark:text-slate-400">
-                    No active invite links yet.
+                    No pending join requests right now.
                   </p>
                 ) : (
-                  <div className="space-y-2">
-                    {invites.map((inv) => {
-                      const inviteUrl = `${window.location.origin}/channels/join/${inv.token}`;
-                      return (
-                        <div
-                          key={inv.id}
-                          className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70"
-                        >
-                          <code className="text-xs font-mono truncate text-slate-700 dark:text-slate-200">
-                            {inviteUrl}
-                          </code>
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => handleCopyInvite(inv.token)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
-                            >
-                              {copiedToken === inv.token ? (
-                                <>
-                                  <Check className="w-3 h-3 text-emerald-500" /> Copied
-                                </>
-                              ) : (
-                                <>
-                                  <Copy className="w-3 h-3" /> Copy
-                                </>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleRevokeInvite(inv.id)}
-                              className="p-1.5 rounded-lg text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40"
-                              title="Revoke invite"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                  <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {joinRequests.map((reqItem) => (
+                      <div
+                        key={reqItem.id}
+                        className="py-2.5 flex flex-wrap items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Avatar
+                            name={reqItem.user.full_name}
+                            src={reqItem.user.profile_image}
+                            size="sm"
+                          />
+                          <div className="min-w-0">
+                            <p className="text-sm font-semibold truncate">
+                              {reqItem.user.full_name}
+                            </p>
+                            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+                              @{reqItem.user.username} · {formatRelativeTime(reqItem.created_at)}
+                            </p>
                           </div>
                         </div>
-                      );
-                    })}
+                        <div className="flex items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleApproveRequest(reqItem.id, reqItem.user.username)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRejectRequest(reqItem.id, reqItem.user.username)}
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300 hover:bg-rose-100"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            Reject
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Owner Security Panel (Channel Code + Password Management) */}
+            {isOwner && channel.visibility === 'private' && showSecurityPanel && (
+              <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4 animate-fade-slide-up">
+                <h2 className="text-sm font-bold flex items-center gap-2">
+                  <KeyRound className="w-4 h-4 text-[#1F7A7A]" />
+                  Private Channel Access &amp; Security
+                </h2>
+
+                {!channel.has_password && (
+                  <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200 font-medium">
+                    Set a password so people can request to join.
+                  </div>
+                )}
+
+                {/* Channel Code */}
+                <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/70 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="block text-[11px] font-semibold uppercase tracking-wide text-slate-400">
+                        Channel Code
+                      </span>
+                      <span className="font-mono text-base font-extrabold tracking-wider text-[#1F7A7A] dark:text-teal-300">
+                        {channel.channel_code || 'Not generated'}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      {channel.channel_code && (
+                        <button
+                          type="button"
+                          onClick={() => handleCopyCode(channel.channel_code!)}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700"
+                        >
+                          {copiedCode ? (
+                            <>
+                              <Check className="w-3.5 h-3.5 text-emerald-500" /> Copied
+                            </>
+                          ) : (
+                            <>
+                              <Copy className="w-3.5 h-3.5" /> Copy
+                            </>
+                          )}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleRegenerateCode}
+                        disabled={regeneratingCode}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-slate-900 dark:bg-slate-100 text-white dark:text-slate-900 disabled:opacity-60"
+                      >
+                        <RefreshCw className={`w-3.5 h-3.5 ${regeneratingCode ? 'animate-spin' : ''}`} />
+                        Regenerate Code
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Share the Channel Code and password separately. Regenerating stops the old code from working.
+                  </p>
+                </div>
+
+                {/* Change Password */}
+                <form onSubmit={handleChangePassword} className="space-y-2.5">
+                  <label className="block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                    {channel.has_password ? 'Change Channel Password' : 'Set Channel Password'}
+                  </label>
+                  <div className="flex gap-2">
+                    <div className="relative flex-1">
+                      <input
+                        type={showNewPassword ? 'text' : 'password'}
+                        value={newPassword}
+                        onChange={(e) => setNewPassword(e.target.value)}
+                        placeholder="Min 6 characters"
+                        minLength={6}
+                        maxLength={128}
+                        required
+                        className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 pr-10 text-sm focus:outline-none focus:ring-2 focus:ring-[#1F7A7A]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowNewPassword((p) => !p)}
+                        className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                        aria-label="Toggle password visibility"
+                      >
+                        {showNewPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={savingPassword}
+                      className="px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196666] text-white disabled:opacity-60 shrink-0"
+                    >
+                      {savingPassword ? 'Saving...' : 'Save Password'}
+                    </button>
+                  </div>
+                </form>
               </div>
             )}
 
@@ -503,9 +687,9 @@ export function ChannelDetailPage() {
                         <div className="min-w-0">
                           <p className="text-sm font-semibold truncate">
                             {member.full_name}{' '}
-                            {member.role === 'owner' && (
+                            {(member.role === 'owner' || member.role === 'admin') && (
                               <span className="ml-1 text-[10px] font-bold uppercase px-1.5 py-0.5 rounded bg-teal-50 dark:bg-teal-950/60 text-[#1F7A7A] dark:text-teal-300">
-                                Owner
+                                {member.role}
                               </span>
                             )}
                           </p>
@@ -530,7 +714,7 @@ export function ChannelDetailPage() {
               </div>
             )}
 
-            {/* Message Composer (for members) */}
+            {/* Message Composer */}
             {channel.is_member ? (
               <form
                 onSubmit={handleSendMessage}
@@ -611,7 +795,7 @@ export function ChannelDetailPage() {
             ) : (
               <div className="space-y-3">
                 {messages.map((msg) => {
-                  const canDelete = msg.user_id === user?.id || isOwner;
+                  const canDelete = msg.user_id === user?.id || isOwnerOrAdmin;
                   return (
                     <div
                       key={msg.id}

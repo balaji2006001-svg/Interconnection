@@ -1,5 +1,5 @@
 export type ChannelVisibility = 'public' | 'private';
-export type ChannelMemberRole = 'owner' | 'member';
+export type ChannelMemberRole = 'owner' | 'admin' | 'member';
 
 export interface PublicUser {
   id: number;
@@ -25,6 +25,8 @@ export interface ChannelRecord {
   name: string;
   description: string;
   visibility: ChannelVisibility;
+  channel_code: string | null;
+  password_hash: string | null;
   owner_id: number;
   created_at: string;
 }
