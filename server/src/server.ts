@@ -46,7 +46,7 @@ app.use(
 
 // Public health & local-network discovery endpoint
 app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'ok', app: 'INTERCONNECTION' });
+  res.status(200).json({ status: 'ok', app: 'Meshly' });
 });
 
 app.get('/api/network-info', (_req, res) => {
@@ -90,7 +90,7 @@ cleanupTimer.unref();
 httpServer.listen(PORT, HOST, () => {
   const addresses = getLocalIPv4Addresses(PORT);
   console.log('\n====================================================');
-  console.log('  INTERCONNECTION — Connect Locally. Share Freely.');
+  console.log('  Meshly — Bring what matters together.');
   console.log('====================================================');
   console.log(`  Local machine : http://localhost:${PORT}`);
   if (addresses.length > 0) {

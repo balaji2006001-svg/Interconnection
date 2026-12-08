@@ -31,3 +31,93 @@
 .animate-fade-slide-up {
   animation: fadeSlideUp 0.25s ease-out both;
 }
+
+@keyframes meshlyNodeBounce {
+  0% {
+    opacity: 0;
+    transform: scale(0);
+  }
+  65% {
+    opacity: 1;
+    transform: scale(1.2);
+  }
+  85% {
+    transform: scale(0.94);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes meshlyLineDraw {
+  from {
+    stroke-dashoffset: 100;
+    opacity: 0.2;
+  }
+  to {
+    stroke-dashoffset: 0;
+    opacity: 0.92;
+  }
+}
+
+@keyframes meshlyWordmarkIn {
+  from {
+    opacity: 0;
+    transform: translateX(28px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes meshlyTaglineIn {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes meshlyPulse {
+  0%, 100% {
+    transform: scale(1);
+    filter: drop-shadow(0 0 0 rgba(31, 122, 122, 0));
+  }
+  50% {
+    transform: scale(1.035);
+    filter: drop-shadow(0 0 14px rgba(47, 164, 164, 0.38));
+  }
+}
+
+.meshly-node {
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  animation: meshlyNodeBounce 420ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+}
+
+.meshly-line {
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+  opacity: 0;
+  animation: meshlyLineDraw 420ms ease-out forwards;
+}
+
+.meshly-wordmark {
+  opacity: 0;
+  animation: meshlyWordmarkIn 500ms cubic-bezier(0.22, 1, 0.36, 1) 950ms forwards;
+}
+
+.meshly-tagline {
+  opacity: 0;
+  animation: meshlyTaglineIn 450ms ease-out 1320ms forwards;
+}
+
+.meshly-pulse {
+  animation: meshlyPulse 1.8s ease-in-out 1750ms infinite;
+}

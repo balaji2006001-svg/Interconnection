@@ -1,10 +1,11 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SocketProvider } from './contexts/SocketContext';
 import { LoadingSpinner } from './components/LoadingSpinner';
+import { SplashScreen } from './components/SplashScreen';
 import { WelcomePage } from './pages/WelcomePage';
 import { RegisterPage } from './pages/RegisterPage';
 import { LoginPage } from './pages/LoginPage';
@@ -21,7 +22,7 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
   if (loading) {
     return (
       <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <LoadingSpinner label="Connecting to INTERCONNECTION..." />
+        <LoadingSpinner label="Connecting to Meshly..." />
       </div>
     );
   }
@@ -144,6 +145,41 @@ function AppRoutes() {
   );
 }
 
+function ColdStartGate({ children }: { children: React.ReactNode }) {
+  const { loading } = useAuth();
+  const [minDelayDone, setMinDelayDone] = useState(false);
+  const [fadingOut, setFadingOut] = useState(false);
+  const [splashDone, setSplashDone] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setMinDelayDone(true);
+    }, 2500);
+    return () => clearTimeout(timer);
+  }, []);
+
+  useEffect(() => {
+    if (minDelayDone && !loading && !fadingOut) {
+      setFadingOut(true);
+    }
+  }, [minDelayDone, loading, fadingOut]);
+
+  useEffect(() => {
+    if (!fadingOut) return;
+    const fadeTimer = setTimeout(() => {
+      setSplashDone(true);
+    }, 500);
+    return () => clearTimeout(fadeTimer);
+  }, [fadingOut]);
+
+  return (
+    <>
+      {!loading && children}
+      {!splashDone && <SplashScreen fadingOut={fadingOut} />}
+    </>
+  );
+}
+
 export function App() {
   return (
     <ThemeProvider>
@@ -151,7 +187,9 @@ export function App() {
         <AuthProvider>
           <SocketProvider>
             <BrowserRouter>
-              <AppRoutes />
+              <ColdStartGate>
+                <AppRoutes />
+              </ColdStartGate>
             </BrowserRouter>
           </SocketProvider>
         </AuthProvider>

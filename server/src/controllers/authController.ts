@@ -7,6 +7,7 @@ import {
   deleteSessionById,
   setSessionCookie,
 } from '../middleware/auth';
+import { disconnectSessionSockets } from '../socket/socketManager';
 import { isValidEmail, isValidUsername, sanitizeText } from '../utils/validation';
 import { PublicUser } from '../types';
 
@@ -148,6 +149,7 @@ export async function login(req: Request, res: Response): Promise<void> {
 export function logout(req: Request, res: Response): void {
   if (req.sessionId) {
     deleteSessionById(req.sessionId);
+    disconnectSessionSockets(req.sessionId);
   }
   clearSessionCookie(res, req);
   res.status(200).json({ message: 'Logged out successfully.' });

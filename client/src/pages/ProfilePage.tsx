@@ -24,7 +24,7 @@ import { formatFullDate } from '../utils/format';
 export function ProfilePage() {
   const { id } = useParams();
   const { user: currentUser, setUser: setCurrentUser } = useAuth();
-  const { onlineUserIds, socket } = useSocket();
+  const { connected, onlineUserIds, socket } = useSocket();
   const { showToast } = useToast();
 
   const targetUserId = id ? Number(id) : currentUser?.id;
@@ -109,6 +109,42 @@ export function ProfilePage() {
       socket.off('post_deleted', onPostDeleted);
     };
   }, [socket, profile?.id, currentUser?.id]);
+
+  // Silent background refresh for profile details & posts
+  useEffect(() => {
+    if (!targetUserId || editing) return;
+
+    const silentFetch = () => {
+      if (document.visibilityState !== 'visible') return;
+      api
+        .getUserProfile(targetUserId)
+        .then((res) => {
+          setProfile((prev) =>
+            prev && JSON.stringify(prev) === JSON.stringify(res.user) ? prev : res.user
+          );
+          setPosts((prev) =>
+            prev.length === res.posts.length && JSON.stringify(prev) === JSON.stringify(res.posts)
+              ? prev
+              : res.posts
+          );
+        })
+        .catch(() => {
+          // silent background sync
+        });
+    };
+
+    const intervalId = window.setInterval(silentFetch, 12000);
+    window.addEventListener('focus', silentFetch);
+    document.addEventListener('visibilitychange', silentFetch);
+    socket?.on('connect', silentFetch);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', silentFetch);
+      document.removeEventListener('visibilitychange', silentFetch);
+      socket?.off('connect', silentFetch);
+    };
+  }, [targetUserId, editing, socket]);
 
   const handleAvatarChange = (file: File | undefined) => {
     if (!file) return;
@@ -221,7 +257,7 @@ export function ProfilePage() {
                   name={profile.full_name}
                   src={avatarPreview || profile.profile_image}
                   size="xl"
-                  isOnline={onlineUserIds.has(profile.id) || profile.is_online}
+                  isOnline={connected ? onlineUserIds.has(profile.id) : profile.is_online}
                   className="ring-4 ring-white dark:ring-slate-900 rounded-full"
                 />
 

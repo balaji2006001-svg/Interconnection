@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
@@ -17,6 +17,14 @@ interface SocketContextValue {
 
 const SocketContext = createContext<SocketContextValue | undefined>(undefined);
 
+function deduplicateUsers(users: UserCard[]): UserCard[] {
+  const map = new Map<number, UserCard>();
+  for (const u of users) {
+    map.set(u.id, { ...u, is_online: true });
+  }
+  return Array.from(map.values());
+}
+
 export function SocketProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { showToast } = useToast();
@@ -25,14 +33,14 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [onlineUsers, setOnlineUsers] = useState<UserCard[]>([]);
   const [unreadNotifications, setUnreadNotifications] = useState(0);
 
-  const refreshOnlineUsers = async () => {
+  const refreshOnlineUsers = useCallback(async () => {
     try {
       const res = await api.getOnlineUsers();
-      setOnlineUsers(res.users);
+      setOnlineUsers(deduplicateUsers(res.users));
     } catch {
       // ignore when offline or unauthenticated
     }
-  };
+  }, []);
 
   useEffect(() => {
     if (!user) {
@@ -59,7 +67,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
           api.getOnlineUsers(),
           api.getNotifications(),
         ]);
-        setOnlineUsers(onlineRes.users);
+        setOnlineUsers(deduplicateUsers(onlineRes.users));
         setUnreadNotifications(notifRes.unreadCount);
       } catch {
         // Ignore transient startup errors
@@ -75,11 +83,15 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       setConnected(false);
     });
 
+    newSocket.on('online_users_sync', (payload: { users: UserCard[] }) => {
+      if (Array.isArray(payload?.users)) {
+        setOnlineUsers(deduplicateUsers(payload.users));
+      }
+    });
+
     newSocket.on('user_online', (payload: { user: UserCard }) => {
-      setOnlineUsers((prev) => {
-        if (prev.some((u) => u.id === payload.user.id)) return prev;
-        return [...prev, { ...payload.user, is_online: true }];
-      });
+      if (!payload?.user) return;
+      setOnlineUsers((prev) => deduplicateUsers([...prev, payload.user]));
     });
 
     newSocket.on('user_offline', (payload: { userId: number }) => {
@@ -97,13 +109,35 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       showToast(`@${notif.sender.username} ${actionText}`, 'info');
     });
 
+    // Silent background reconciliation for unread notifications & online presence
+    const syncTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        loadInitialState();
+      }
+    }, 10000);
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        loadInitialState();
+      }
+    };
+
+    window.addEventListener('focus', handleVisibilityOrFocus);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
     return () => {
+      window.clearInterval(syncTimer);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
       newSocket.removeAllListeners();
       newSocket.disconnect();
     };
-  }, [user?.id]);
+  }, [user?.id, showToast]);
 
-  const onlineUserIds = new Set(onlineUsers.map((u) => u.id));
+  const onlineUserIds = useMemo(
+    () => new Set(onlineUsers.map((u) => u.id)),
+    [onlineUsers]
+  );
 
   return (
     <SocketContext.Provider

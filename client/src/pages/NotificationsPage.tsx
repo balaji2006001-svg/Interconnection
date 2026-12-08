@@ -46,6 +46,41 @@ export function NotificationsPage() {
     };
   }, [socket]);
 
+  useEffect(() => {
+    const silentFetch = () => {
+      if (document.visibilityState !== 'visible') return;
+      api
+        .getNotifications()
+        .then((res) => {
+          setNotifications((prev) => {
+            if (
+              prev.length === res.notifications.length &&
+              JSON.stringify(prev) === JSON.stringify(res.notifications)
+            ) {
+              return prev;
+            }
+            return res.notifications;
+          });
+          setUnreadNotifications(res.unreadCount);
+        })
+        .catch(() => {
+          // ignore transient background poll errors
+        });
+    };
+
+    const intervalId = window.setInterval(silentFetch, 10000);
+    window.addEventListener('focus', silentFetch);
+    document.addEventListener('visibilitychange', silentFetch);
+    socket?.on('connect', silentFetch);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', silentFetch);
+      document.removeEventListener('visibilitychange', silentFetch);
+      socket?.off('connect', silentFetch);
+    };
+  }, [socket, setUnreadNotifications]);
+
   const handleMarkRead = async (notif: NotificationItem) => {
     if (notif.is_read) return;
     try {

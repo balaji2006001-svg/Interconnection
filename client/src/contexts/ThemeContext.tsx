@@ -10,10 +10,10 @@ interface ThemeContextValue {
 
 const ThemeContext = createContext<ThemeContextValue | undefined>(undefined);
 
-const THEME_STORAGE_KEY = 'interconnection-theme';
+const THEME_STORAGE_KEY = 'meshly-theme';
 
 function getInitialTheme(): ThemeMode {
-  const saved = localStorage.getItem(THEME_STORAGE_KEY);
+  const saved = localStorage.getItem(THEME_STORAGE_KEY) || localStorage.getItem('interconnection-theme');
   if (saved === 'light' || saved === 'dark') {
     return saved;
   }

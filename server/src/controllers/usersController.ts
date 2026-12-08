@@ -1,6 +1,6 @@
 import { Request, Response } from 'express';
 import { db } from '../database/db';
-import { getOnlineUserIds, isUserOnline } from '../socket/socketManager';
+import { emitToAll, getOnlineUserIds, getOnlineUsersList, isUserOnline } from '../socket/socketManager';
 import { listPosts } from '../services/postService';
 import { createNotification } from '../services/notificationService';
 import { deleteUploadedFile, verifyImageMagicBytes } from '../middleware/upload';
@@ -80,30 +80,7 @@ export function listUsers(req: Request, res: Response): void {
 }
 
 export function getOnlineUsers(_req: Request, res: Response): void {
-  const onlineIds = getOnlineUserIds();
-  if (onlineIds.length === 0) {
-    res.status(200).json({ users: [] });
-    return;
-  }
-
-  const placeholders = onlineIds.map(() => '?').join(',');
-  const rows = db
-    .prepare(
-      `SELECT id, full_name, username, profile_image, bio, created_at
-       FROM users
-       WHERE id IN (${placeholders})
-       ORDER BY full_name ASC`
-    )
-    .all(...onlineIds) as Array<{
-      id: number;
-      full_name: string;
-      username: string;
-      profile_image: string | null;
-      bio: string;
-      created_at: string;
-    }>;
-
-  const users = rows.map((u) => ({ ...u, is_online: true }));
+  const users = getOnlineUsersList();
   res.status(200).json({ users });
 }
 
@@ -205,7 +182,23 @@ export function updateProfile(req: Request, res: Response): void {
       `SELECT id, full_name, username, email, profile_image, bio, created_at
        FROM users WHERE id = ?`
     )
-    .get(user.id);
+    .get(user.id) as {
+      id: number;
+      full_name: string;
+      username: string;
+      email: string;
+      profile_image: string | null;
+      bio: string;
+      created_at: string;
+    };
+
+  emitToAll('user_profile_updated', {
+    id: updated.id,
+    full_name: updated.full_name,
+    username: updated.username,
+    profile_image: updated.profile_image,
+    bio: updated.bio,
+  });
 
   res.status(200).json({ user: updated });
 }

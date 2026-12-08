@@ -13,7 +13,7 @@ import { UserCard } from '../types';
 
 export function ConnectedUsersPage() {
   const { user: currentUser } = useAuth();
-  const { onlineUserIds } = useSocket();
+  const { connected, onlineUserIds, socket } = useSocket();
   const { showToast } = useToast();
 
   const [users, setUsers] = useState<UserCard[]>([]);
@@ -46,9 +46,49 @@ export function ConnectedUsersPage() {
     };
   }, [search, showToast]);
 
+  useEffect(() => {
+    let cancelled = false;
+
+    const silentFetch = () => {
+      if (document.visibilityState !== 'visible') return;
+      api
+        .getUsers(search.trim())
+        .then((res) => {
+          if (cancelled) return;
+          setUsers((prev) => {
+            if (
+              prev.length === res.users.length &&
+              JSON.stringify(prev) === JSON.stringify(res.users)
+            ) {
+              return prev;
+            }
+            return res.users;
+          });
+        })
+        .catch(() => {
+          // silent background refresh ignores transient errors
+        });
+    };
+
+    const intervalId = window.setInterval(silentFetch, 10000);
+    window.addEventListener('focus', silentFetch);
+    document.addEventListener('visibilitychange', silentFetch);
+    socket?.on('connect', silentFetch);
+    socket?.on('user_profile_updated', silentFetch);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', silentFetch);
+      document.removeEventListener('visibilitychange', silentFetch);
+      socket?.off('connect', silentFetch);
+      socket?.off('user_profile_updated', silentFetch);
+    };
+  }, [search, socket]);
+
   const enrichedUsers = users.map((u) => ({
     ...u,
-    is_online: onlineUserIds.has(u.id) || u.is_online,
+    is_online: connected ? onlineUserIds.has(u.id) : u.is_online,
   }));
 
   const displayedUsers =

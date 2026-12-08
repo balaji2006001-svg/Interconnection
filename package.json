@@ -1,7 +1,7 @@
 {
-  "name": "interconnection",
+  "name": "meshly",
   "version": "1.0.0",
-  "description": "INTERCONNECTION - Local Wi-Fi Social Networking Application (Connect Locally. Share Freely.)",
+  "description": "Meshly - Local Wi-Fi Social Networking Application (Bring what matters together.)",
   "private": true,
   "scripts": {
     "install:all": "npm install --prefix server && npm install --prefix client",

@@ -195,7 +195,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
             {onlineUsers.length === 0 ? (
               <p className="text-xs text-slate-500 dark:text-slate-400 py-2">
-                No other devices connected yet.
+                No users online right now.
               </p>
             ) : (
               <ul className="space-y-2.5 max-h-80 overflow-y-auto">

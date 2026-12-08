@@ -53,7 +53,7 @@ export function RegisterPage() {
         password,
         confirm_password: confirmPassword,
       });
-      showToast('Welcome to INTERCONNECTION!', 'success');
+      showToast('Welcome to Meshly!', 'success');
       navigate('/feed');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Registration failed.');
@@ -80,7 +80,7 @@ export function RegisterPage() {
           <div className="mb-6">
             <h1 className="text-2xl font-bold">Create your account</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Join the local INTERCONNECTION community
+              Join the local Meshly community
             </p>
           </div>
 

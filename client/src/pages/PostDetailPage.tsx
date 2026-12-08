@@ -108,6 +108,39 @@ export function PostDetailPage() {
     };
   }, [socket, post?.id, user?.id]);
 
+  // Silent background refresh for post state
+  useEffect(() => {
+    const postId = Number(id);
+    if (!postId) return;
+
+    const silentFetch = () => {
+      if (document.visibilityState !== 'visible') return;
+      api
+        .getPost(postId)
+        .then((res) => {
+          setPost((prev) => {
+            if (prev && JSON.stringify(prev) === JSON.stringify(res.post)) return prev;
+            return res.post;
+          });
+        })
+        .catch(() => {
+          // silent background sync
+        });
+    };
+
+    const intervalId = window.setInterval(silentFetch, 10000);
+    window.addEventListener('focus', silentFetch);
+    document.addEventListener('visibilitychange', silentFetch);
+    socket?.on('connect', silentFetch);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', silentFetch);
+      document.removeEventListener('visibilitychange', silentFetch);
+      socket?.off('connect', silentFetch);
+    };
+  }, [id, socket]);
+
   return (
     <AppLayout>
       <div className="space-y-4">

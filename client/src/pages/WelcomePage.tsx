@@ -80,16 +80,16 @@ export function WelcomePage() {
             </div>
 
             <h1 className="text-4xl sm:text-5xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-[1.12]">
-              Connect Locally.{' '}
-              <span className="bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 dark:from-blue-400 dark:via-indigo-400 dark:to-violet-400 bg-clip-text text-transparent">
-                Share Freely.
+              Bring what matters{' '}
+              <span className="bg-gradient-to-r from-[#1F7A7A] via-teal-500 to-emerald-500 dark:from-teal-300 dark:via-teal-400 dark:to-emerald-400 bg-clip-text text-transparent">
+                together.
               </span>
             </h1>
 
             <p className="text-base sm:text-lg text-slate-600 dark:text-slate-300 max-w-2xl leading-relaxed">
-              INTERCONNECTION lets students, teams, and communities on the same Wi-Fi network or
-              mobile hotspot share posts, photos, likes, and live comments instantly—without needing
-              an internet connection or cloud servers.
+              Meshly lets students, teams, and communities on the same Wi-Fi network or mobile
+              hotspot share posts, photos, likes, and live comments instantly—without needing an
+              internet connection or cloud servers.
             </p>
 
             <div className="flex flex-wrap items-center gap-3 pt-1">

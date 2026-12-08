@@ -1,7 +1,7 @@
 {
-  "name": "interconnection-server",
+  "name": "meshly-server",
   "version": "1.0.0",
-  "description": "Backend server for INTERCONNECTION local Wi-Fi social network",
+  "description": "Backend server for Meshly local Wi-Fi social network",
   "main": "dist/server.js",
   "scripts": {
     "dev": "tsx watch src/server.ts",

@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ImagePlus, Send, X, Sparkles, RefreshCw } from 'lucide-react';
+import { ImagePlus, Send, X, Maximize2, RefreshCw } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
@@ -30,22 +30,53 @@ export function FeedPage() {
   const [publishing, setPublishing] = useState(false);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const loadFeed = async (showRefreshState = false) => {
-    if (showRefreshState) setRefreshing(true);
+  const loadFeed = useCallback(async (mode: 'initial' | 'manual' | 'silent' = 'initial') => {
+    if (mode === 'manual') setRefreshing(true);
     try {
       const res = await api.getPosts();
-      setPosts(res.posts);
+      setPosts((prev) => {
+        if (
+          prev.length === res.posts.length &&
+          JSON.stringify(prev) === JSON.stringify(res.posts)
+        ) {
+          return prev;
+        }
+        return res.posts;
+      });
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Failed to load feed.', 'error');
+      if (mode !== 'silent') {
+        showToast(err instanceof Error ? err.message : 'Failed to load feed.', 'error');
+      }
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (mode !== 'silent') {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
-  };
+  }, [showToast]);
 
   useEffect(() => {
-    loadFeed();
-  }, []);
+    loadFeed('initial');
+  }, [loadFeed]);
+
+  // Silent background refresh (tab focus, visibility return, and periodic sync)
+  useEffect(() => {
+    const silentSync = () => {
+      if (document.visibilityState === 'visible') {
+        loadFeed('silent');
+      }
+    };
+
+    const intervalId = window.setInterval(silentSync, 8000);
+    window.addEventListener('focus', silentSync);
+    document.addEventListener('visibilitychange', silentSync);
+
+    return () => {
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', silentSync);
+      document.removeEventListener('visibilitychange', silentSync);
+    };
+  }, [loadFeed]);
 
   // Real-time feed listeners
   useEffect(() => {
@@ -116,6 +147,34 @@ export function FeedPage() {
       );
     };
 
+    const onProfileUpdated = (payload: {
+      id: number;
+      full_name: string;
+      username: string;
+      profile_image: string | null;
+    }) => {
+      setPosts((prev) =>
+        prev.map((p) =>
+          p.user_id === payload.id
+            ? {
+                ...p,
+                author: {
+                  ...p.author,
+                  full_name: payload.full_name,
+                  username: payload.username,
+                  profile_image: payload.profile_image,
+                },
+              }
+            : p
+        )
+      );
+    };
+
+    const onSocketConnect = () => {
+      loadFeed('silent');
+    };
+
+    socket.on('connect', onSocketConnect);
     socket.on('new_post', onNewPost);
     socket.on('post_updated', onPostUpdated);
     socket.on('post_deleted', onPostDeleted);
@@ -123,8 +182,10 @@ export function FeedPage() {
     socket.on('post_unliked', onPostUnliked);
     socket.on('new_comment', onNewComment);
     socket.on('comment_deleted', onCommentDeleted);
+    socket.on('user_profile_updated', onProfileUpdated);
 
     return () => {
+      socket.off('connect', onSocketConnect);
       socket.off('new_post', onNewPost);
       socket.off('post_updated', onPostUpdated);
       socket.off('post_deleted', onPostDeleted);
@@ -132,8 +193,9 @@ export function FeedPage() {
       socket.off('post_unliked', onPostUnliked);
       socket.off('new_comment', onNewComment);
       socket.off('comment_deleted', onCommentDeleted);
+      socket.off('user_profile_updated', onProfileUpdated);
     };
-  }, [socket, user?.id]);
+  }, [socket, user?.id, loadFeed]);
 
   const handleQuickImage = (file: File | undefined) => {
     if (!file) return;
@@ -195,7 +257,7 @@ export function FeedPage() {
           </div>
           <button
             type="button"
-            onClick={() => loadFeed(true)}
+            onClick={() => loadFeed('manual')}
             disabled={refreshing}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
           >
@@ -292,7 +354,7 @@ export function FeedPage() {
                 to="/create"
                 className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
-                <Sparkles className="w-3.5 h-3.5" />
+                <Maximize2 className="w-3.5 h-3.5" />
                 Full editor
               </Link>
             </div>
