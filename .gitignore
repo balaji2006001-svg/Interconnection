@@ -1,0 +1,24 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Build outputs
+client/dist/
+server/dist/
+dist/
+
+# Database & uploads
+database/*.db
+database/*.db-shm
+database/*.db-wal
+server/uploads/*
+!server/uploads/.gitkeep
+
+# Logs & env
+*.log
+*.tsbuildinfo
+.env
+.env.local
+.DS_Store
+Thumbs.db

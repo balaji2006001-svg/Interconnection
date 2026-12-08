@@ -1,0 +1,105 @@
+import fs from 'fs';
+import path from 'path';
+import http from 'http';
+import express from 'express';
+import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
+import { CLIENT_DIST_DIR, HOST, PORT, UPLOADS_DIR } from './config/env';
+import { getLocalIPv4Addresses } from './config/network';
+import { cleanupExpiredSessions, initializeDatabase } from './database/db';
+import { initializeSocketIO } from './socket/socketManager';
+import { errorHandler } from './middleware/errorHandler';
+import authRoutes from './routes/authRoutes';
+import postsRoutes from './routes/postsRoutes';
+import commentsRoutes from './routes/commentsRoutes';
+import usersRoutes from './routes/usersRoutes';
+import notificationsRoutes from './routes/notificationsRoutes';
+
+initializeDatabase();
+
+const app = express();
+const httpServer = http.createServer(app);
+
+initializeSocketIO(httpServer);
+
+// Configure Helmet for plain HTTP LAN access (no upgrade-insecure-requests or COOP warnings)
+app.use(
+  helmet({
+    contentSecurityPolicy: false,
+    crossOriginOpenerPolicy: false,
+    originAgentCluster: false,
+  })
+);
+
+app.use(cookieParser());
+app.use(express.json({ limit: '1mb' }));
+app.use(express.urlencoded({ extended: true, limit: '1mb' }));
+
+// Serve locally stored uploaded images
+app.use(
+  '/uploads',
+  express.static(UPLOADS_DIR, {
+    maxAge: '7d',
+    fallthrough: true,
+  })
+);
+
+// Public health & local-network discovery endpoint
+app.get('/api/health', (_req, res) => {
+  res.status(200).json({ status: 'ok', app: 'INTERCONNECTION' });
+});
+
+app.get('/api/network-info', (_req, res) => {
+  const addresses = getLocalIPv4Addresses(PORT);
+  res.status(200).json({
+    port: PORT,
+    addresses,
+    primaryUrl: addresses[0]?.url ?? `http://localhost:${PORT}`,
+  });
+});
+
+// Core REST API routes
+app.use('/api/auth', authRoutes);
+app.use('/api/posts', postsRoutes);
+app.use('/api/comments', commentsRoutes);
+app.use('/api/users', usersRoutes);
+app.use('/api/notifications', notificationsRoutes);
+
+// API 404 handler
+app.use('/api', (_req, res) => {
+  res.status(404).json({ error: 'API endpoint not found.' });
+});
+
+// Serve built React frontend in production / same-origin LAN mode
+if (fs.existsSync(CLIENT_DIST_DIR)) {
+  app.use(express.static(CLIENT_DIST_DIR));
+  app.use((req, res, next) => {
+    if (req.method !== 'GET' || req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+      next();
+      return;
+    }
+    res.sendFile(path.join(CLIENT_DIST_DIR, 'index.html'));
+  });
+}
+
+app.use(errorHandler);
+
+const cleanupTimer = setInterval(cleanupExpiredSessions, 60 * 60 * 1000);
+cleanupTimer.unref();
+
+httpServer.listen(PORT, HOST, () => {
+  const addresses = getLocalIPv4Addresses(PORT);
+  console.log('\n====================================================');
+  console.log('  INTERCONNECTION — Connect Locally. Share Freely.');
+  console.log('====================================================');
+  console.log(`  Local machine : http://localhost:${PORT}`);
+  if (addresses.length > 0) {
+    console.log('  LAN / Hotspot addresses for mobile devices:');
+    for (const addr of addresses) {
+      console.log(`    • ${addr.url}  (${addr.interfaceName})`);
+    }
+  } else {
+    console.log('  No external IPv4 network interface detected.');
+  }
+  console.log('====================================================\n');
+});
