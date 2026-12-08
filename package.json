@@ -11,5 +11,10 @@
     "build:server": "npm run build --prefix server",
     "build": "npm run build:client && npm run build:server",
     "start": "npm run start --prefix server"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.1.1",
+    "@capacitor/cli": "^9.1.1",
+    "@capacitor/core": "^9.1.1"
   }
 }

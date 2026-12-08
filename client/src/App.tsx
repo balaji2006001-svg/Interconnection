@@ -16,6 +16,11 @@ import { ProfilePage } from './pages/ProfilePage';
 import { ConnectedUsersPage } from './pages/ConnectedUsersPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
+import { ChannelsPage } from './pages/ChannelsPage';
+import { ChannelDetailPage } from './pages/ChannelDetailPage';
+import { ChannelJoinPage } from './pages/ChannelJoinPage';
+import { AboutPage } from './pages/AboutPage';
+import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
@@ -131,6 +136,32 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/channels"
+        element={
+          <ProtectedRoute>
+            <ChannelsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/channels/join/:token"
+        element={
+          <ProtectedRoute>
+            <ChannelJoinPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/channels/:id"
+        element={
+          <ProtectedRoute>
+            <ChannelDetailPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/about" element={<AboutPage />} />
+      <Route path="/privacy" element={<PrivacyPolicyPage />} />
       <Route
         path="/settings"
         element={

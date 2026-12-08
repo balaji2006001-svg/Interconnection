@@ -5,6 +5,8 @@ export const SERVER_DIR = path.resolve(__dirname, '..', '..');
 export const DATABASE_DIR = path.join(ROOT_DIR, 'database');
 export const DB_PATH = process.env.DB_PATH || path.join(DATABASE_DIR, 'interconnection.db');
 export const UPLOADS_DIR = path.join(SERVER_DIR, 'uploads');
+export const PRIVATE_UPLOADS_DIR = path.join(SERVER_DIR, 'private-uploads');
+export const PRIVATE_CHANNEL_UPLOADS_DIR = path.join(PRIVATE_UPLOADS_DIR, 'channels');
 export const CLIENT_DIST_DIR = path.join(ROOT_DIR, 'client', 'dist');
 
 export const PORT = Number(process.env.PORT) || 3000;

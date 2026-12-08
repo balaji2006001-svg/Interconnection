@@ -151,6 +151,42 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
       broadcastOnlineUsersSync();
     }
 
+    socket.on('join_channel', (payload: { channelId?: unknown }) => {
+      const channelId = Number(payload?.channelId);
+      if (!Number.isInteger(channelId) || channelId <= 0) {
+        socket.emit('channel_access_denied', { channelId: payload?.channelId });
+        return;
+      }
+
+      const channel = db
+        .prepare(`SELECT id, visibility FROM channels WHERE id = ?`)
+        .get(channelId) as { id: number; visibility: 'public' | 'private' } | undefined;
+
+      if (!channel) {
+        socket.emit('channel_access_denied', { channelId });
+        return;
+      }
+
+      if (channel.visibility === 'private') {
+        const member = db
+          .prepare(`SELECT 1 FROM channel_members WHERE channel_id = ? AND user_id = ?`)
+          .get(channelId, user.id);
+        if (!member) {
+          socket.emit('channel_access_denied', { channelId });
+          return;
+        }
+      }
+
+      socket.join(`channel:${channelId}`);
+    });
+
+    socket.on('leave_channel', (payload: { channelId?: unknown }) => {
+      const channelId = Number(payload?.channelId);
+      if (Number.isInteger(channelId) && channelId > 0) {
+        socket.leave(`channel:${channelId}`);
+      }
+    });
+
     socket.on('disconnect', () => {
       const current = onlineUserSockets.get(user.id);
       if (current) {
@@ -188,4 +224,22 @@ export function emitToUser(userId: number, event: string, payload: unknown): voi
   if (ioInstance) {
     ioInstance.to(`user:${userId}`).emit(event, payload);
   }
+}
+
+export function emitToChannel(channelId: number, event: string, payload: unknown): void {
+  if (ioInstance) {
+    ioInstance.to(`channel:${channelId}`).emit(event, payload);
+  }
+}
+
+export function evictUserFromChannelRoom(channelId: number, userId: number): void {
+  if (!ioInstance) return;
+  const roomName = `channel:${channelId}`;
+  for (const socket of ioInstance.sockets.sockets.values()) {
+    const authSocket = socket as AuthenticatedSocket;
+    if (authSocket.data.user?.id === userId) {
+      authSocket.leave(roomName);
+    }
+  }
+  ioInstance.to(`user:${userId}`).emit('channel_removed', { channelId });
 }

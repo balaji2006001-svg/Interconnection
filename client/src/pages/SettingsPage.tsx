@@ -324,6 +324,30 @@ export function SettingsPage() {
           </div>
         </section>
 
+        {/* About & Privacy */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-bold">About &amp; Privacy</h2>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              Learn how Meshly channels and private access controls work
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <Link
+              to="/about"
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+            >
+              About Meshly
+            </Link>
+            <Link
+              to="/privacy"
+              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-50 dark:bg-teal-950/60 text-[#1F7A7A] dark:text-teal-300 hover:bg-teal-100"
+            >
+              Privacy Policy
+            </Link>
+          </div>
+        </section>
+
         {/* Logout */}
         <section className="bg-white dark:bg-slate-900 border border-rose-200/70 dark:border-rose-900/50 rounded-2xl p-5 shadow-sm flex items-center justify-between gap-4">
           <div>

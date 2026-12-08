@@ -12,6 +12,8 @@ import {
   LogOut,
   Wifi,
   WifiOff,
+  Hash,
+  Info,
 } from 'lucide-react';
 import { Logo } from './Logo';
 import { Avatar } from './Avatar';
@@ -35,6 +37,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
 
   const navItems = [
     { to: '/feed', label: 'Home Feed', icon: Home },
+    { to: '/channels', label: 'Channels', icon: Hash },
     { to: '/create', label: 'Create Post', icon: PlusSquare },
     { to: '/users', label: 'Connected Users', icon: Users },
     {
@@ -45,6 +48,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
     },
     { to: '/profile', label: 'My Profile', icon: UserIcon },
     { to: '/settings', label: 'Settings', icon: Settings },
+    { to: '/about', label: 'About', icon: Info },
   ];
 
   return (
@@ -247,6 +251,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
       <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-t border-slate-200 dark:border-slate-800 px-2 py-1.5 flex items-center justify-around">
         {[
           { to: '/feed', label: 'Feed', icon: Home },
+          { to: '/channels', label: 'Channels', icon: Hash },
           { to: '/users', label: 'Users', icon: Users },
           { to: '/create', label: 'Post', icon: PlusSquare },
           {

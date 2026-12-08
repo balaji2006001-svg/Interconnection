@@ -1,4 +1,9 @@
 import {
+  Channel,
+  ChannelInvite,
+  ChannelMember,
+  ChannelMessage,
+  ChannelVisibility,
   Comment,
   NetworkInfo,
   NotificationItem,
@@ -180,5 +185,87 @@ export const api = {
   markAllNotificationsRead: () =>
     apiFetch<{ unreadCount: number }>('/api/notifications/read-all', {
       method: 'PUT',
+    }),
+
+  // Channels
+  getChannels: (query?: string) => {
+    const qs = query ? `?q=${encodeURIComponent(query)}` : '';
+    return apiFetch<{ channels: Channel[] }>(`/api/channels${qs}`);
+  },
+
+  createChannel: (payload: {
+    name: string;
+    description: string;
+    visibility: ChannelVisibility;
+  }) =>
+    apiFetch<{ channel: Channel }>('/api/channels', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+
+  getChannel: (channelId: number) =>
+    apiFetch<{
+      channel: Channel;
+      members: ChannelMember[];
+      online_count: number;
+      online_user_ids: number[];
+      messages: ChannelMessage[];
+      invites: ChannelInvite[];
+    }>(`/api/channels/${channelId}`),
+
+  updateChannel: (
+    channelId: number,
+    payload: { name?: string; description?: string; visibility?: ChannelVisibility }
+  ) =>
+    apiFetch<{ channel: Channel }>(`/api/channels/${channelId}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
+  deleteChannel: (channelId: number) =>
+    apiFetch<{ message: string }>(`/api/channels/${channelId}`, {
+      method: 'DELETE',
+    }),
+
+  joinPublicChannel: (channelId: number) =>
+    apiFetch<{ channel: Channel; members: ChannelMember[] }>(`/api/channels/${channelId}/join`, {
+      method: 'POST',
+    }),
+
+  joinChannelByInvite: (token: string) =>
+    apiFetch<{ channel: Channel }>(`/api/channels/join/${encodeURIComponent(token)}`, {
+      method: 'POST',
+    }),
+
+  leaveChannel: (channelId: number) =>
+    apiFetch<{ message: string }>(`/api/channels/${channelId}/leave`, {
+      method: 'POST',
+    }),
+
+  removeChannelMember: (channelId: number, userId: number) =>
+    apiFetch<{ message: string; members: ChannelMember[]; online_count: number }>(
+      `/api/channels/${channelId}/members/${userId}`,
+      { method: 'DELETE' }
+    ),
+
+  postChannelMessage: (channelId: number, formData: FormData) =>
+    apiFetch<{ message: ChannelMessage }>(`/api/channels/${channelId}/messages`, {
+      method: 'POST',
+      body: formData,
+    }),
+
+  deleteChannelMessage: (channelId: number, messageId: number) =>
+    apiFetch<{ message: string }>(`/api/channels/${channelId}/messages/${messageId}`, {
+      method: 'DELETE',
+    }),
+
+  createChannelInvite: (channelId: number) =>
+    apiFetch<{ invite: ChannelInvite }>(`/api/channels/${channelId}/invites`, {
+      method: 'POST',
+    }),
+
+  revokeChannelInvite: (channelId: number, inviteId: number) =>
+    apiFetch<{ message: string }>(`/api/channels/${channelId}/invites/${inviteId}`, {
+      method: 'DELETE',
     }),
 };

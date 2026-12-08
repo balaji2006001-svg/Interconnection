@@ -74,3 +74,49 @@ export interface NetworkInfo {
   addresses: NetworkAddress[];
   primaryUrl: string;
 }
+
+export type ChannelVisibility = 'public' | 'private';
+export type ChannelMemberRole = 'owner' | 'member';
+
+export interface Channel {
+  id: number;
+  name: string;
+  description: string;
+  visibility: ChannelVisibility;
+  owner_id: number;
+  created_at: string;
+  members_count: number;
+  online_count: number;
+  is_member: boolean;
+  my_role: ChannelMemberRole | null;
+  owner: AuthorSummary;
+}
+
+export interface ChannelMember {
+  user_id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  role: ChannelMemberRole;
+  joined_at: string;
+  is_online: boolean;
+}
+
+export interface ChannelMessage {
+  id: number;
+  channel_id: number;
+  user_id: number;
+  content: string;
+  media_path: string | null;
+  created_at: string;
+  author: AuthorSummary;
+}
+
+export interface ChannelInvite {
+  id: number;
+  channel_id: number;
+  token: string;
+  expires_at: string | null;
+  revoked: boolean;
+  created_at: string;
+}

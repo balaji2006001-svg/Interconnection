@@ -14,6 +14,7 @@ import postsRoutes from './routes/postsRoutes';
 import commentsRoutes from './routes/commentsRoutes';
 import usersRoutes from './routes/usersRoutes';
 import notificationsRoutes from './routes/notificationsRoutes';
+import channelsRoutes from './routes/channelsRoutes';
 
 initializeDatabase();
 
@@ -64,6 +65,7 @@ app.use('/api/posts', postsRoutes);
 app.use('/api/comments', commentsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/notifications', notificationsRoutes);
+app.use('/api/channels', channelsRoutes);
 
 // API 404 handler
 app.use('/api', (_req, res) => {

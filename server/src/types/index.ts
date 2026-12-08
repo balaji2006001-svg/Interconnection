@@ -1,3 +1,6 @@
+export type ChannelVisibility = 'public' | 'private';
+export type ChannelMemberRole = 'owner' | 'member';
+
 export interface PublicUser {
   id: number;
   full_name: string;
@@ -17,11 +20,22 @@ export interface UserSummary {
   created_at: string;
 }
 
+export interface ChannelRecord {
+  id: number;
+  name: string;
+  description: string;
+  visibility: ChannelVisibility;
+  owner_id: number;
+  created_at: string;
+}
+
 declare global {
   namespace Express {
     interface Request {
       user?: PublicUser;
       sessionId?: string;
+      channel?: ChannelRecord;
+      channelRole?: ChannelMemberRole | null;
     }
   }
 }
