@@ -2,6 +2,7 @@ import tls from 'tls';
 import nodemailer from 'nodemailer';
 import type SMTPTransport from 'nodemailer/lib/smtp-transport';
 import {
+  BREVO_API_KEY,
   MAIL_FROM_ADDRESS,
   MAIL_FROM_NAME,
   SMTP_HOST,
@@ -10,6 +11,59 @@ import {
   SMTP_SECURE,
   SMTP_USER,
 } from '../config/env';
+
+const BREVO_API_URL = 'https://api.brevo.com/v3/smtp/email';
+
+function getConfiguredSender(): { name: string; email: string } {
+  if (!MAIL_FROM_ADDRESS || !MAIL_FROM_NAME) {
+    throw new Error('MAIL_FROM_NAME and MAIL_FROM_ADDRESS must be configured in environment variables.');
+  }
+  return { name: MAIL_FROM_NAME, email: MAIL_FROM_ADDRESS };
+}
+
+async function sendViaBrevoApi(params: {
+  sender: { name: string; email: string };
+  to: string;
+  subject: string;
+  text: string;
+  html: string;
+}): Promise<{ messageId: string }> {
+  const response = await fetch(BREVO_API_URL, {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': BREVO_API_KEY,
+    },
+    body: JSON.stringify({
+      sender: {
+        name: params.sender.name,
+        email: params.sender.email,
+      },
+      to: [{ email: params.to }],
+      subject: params.subject,
+      textContent: params.text,
+      htmlContent: params.html,
+    }),
+  });
+
+  const data = (await response.json().catch(() => ({}))) as {
+    messageId?: string;
+    code?: string;
+    message?: string;
+  };
+
+  if (!response.ok) {
+    const code = data.code || `HTTP_${response.status}`;
+    const msg = data.message || response.statusText || 'Brevo API request failed';
+    const err = new Error(`Brevo API error (${code}): ${msg}`);
+    (err as Error & { code?: string; responseCode?: number }).code = code;
+    (err as Error & { code?: string; responseCode?: number }).responseCode = response.status;
+    throw err;
+  }
+
+  return { messageId: data.messageId || 'brevo-accepted' };
+}
 
 interface SafeSmtpErrorInfo {
   code: string;
@@ -101,7 +155,7 @@ export async function sendVerificationEmail(params: {
 }): Promise<void> {
   const safeName = escapeHtml(params.fullName);
   const safeCode = escapeHtml(params.code);
-  const fromAddress = MAIL_FROM_ADDRESS || SMTP_USER || 'no-reply@meshly.local';
+  const sender = getConfiguredSender();
   const subject = `${params.code} is your Meshly verification code`;
 
   const text = [
@@ -154,8 +208,27 @@ export async function sendVerificationEmail(params: {
 </html>
   `.trim();
 
+  if (BREVO_API_KEY) {
+    try {
+      await sendViaBrevoApi({
+        sender,
+        to: params.to,
+        subject,
+        text,
+        html,
+      });
+      return;
+    } catch (err) {
+      const info = extractSafeSmtpError(err);
+      console.error(
+        `[EmailService] Brevo API send failed (code=${info.code}${info.responseCode ? `, status=${info.responseCode}` : ''}): ${info.message}`
+      );
+      throw err;
+    }
+  }
+
   const mailOptions = {
-    from: `"${MAIL_FROM_NAME}" <${fromAddress}>`,
+    from: `"${sender.name}" <${sender.email}>`,
     to: params.to,
     subject,
     text,
@@ -195,9 +268,20 @@ export async function verifyAndSendTestEmail(recipient: string): Promise<{
   messageId: string;
   usedFallback?: string;
 }> {
-  const fromAddress = MAIL_FROM_ADDRESS || SMTP_USER || 'no-reply@meshly.local';
+  const sender = getConfiguredSender();
+
+  if (BREVO_API_KEY) {
+    return sendViaBrevoApi({
+      sender,
+      to: recipient,
+      subject: 'Meshly Brevo Test Email',
+      text: 'Meshly Brevo HTTPS API verified! Bring what matters together.',
+      html: '<p><strong>Meshly Brevo HTTPS API verified!</strong></p><p>Bring what matters together.</p>',
+    });
+  }
+
   const mailOptions = {
-    from: `"${MAIL_FROM_NAME}" <${fromAddress}>`,
+    from: `"${sender.name}" <${sender.email}>`,
     to: recipient,
     subject: 'Meshly SMTP Test Email',
     text: 'Meshly SMTP connection verified! Bring what matters together.',

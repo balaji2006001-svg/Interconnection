@@ -103,15 +103,15 @@ function normalizeOrigin(origin: string): string {
   return origin.replace(/['"]/g, '').trim().replace(/\/+$/, '');
 }
 
-export const CLIENT_URL = normalizeOrigin(process.env.CLIENT_URL || '');
+const parsedClientOrigins = (process.env.CLIENT_URL || '')
+  .split(',')
+  .map(normalizeOrigin)
+  .filter(Boolean);
+
+export const CLIENT_URL = parsedClientOrigins.join(',');
 
 export const ALLOWED_ORIGINS: string[] = Array.from(
-  new Set([
-    ...DEFAULT_DEV_ORIGINS,
-    ...CLIENT_URL.split(',')
-      .map(normalizeOrigin)
-      .filter(Boolean),
-  ])
+  new Set([...DEFAULT_DEV_ORIGINS, ...parsedClientOrigins])
 );
 
 export function isOriginAllowed(origin?: string): boolean {
@@ -119,10 +119,15 @@ export function isOriginAllowed(origin?: string): boolean {
   return ALLOWED_ORIGINS.includes(normalizeOrigin(origin));
 }
 
+export const COOKIE_DOMAIN =
+  (process.env.COOKIE_DOMAIN || '').replace(/['"]/g, '').trim() || undefined;
+
 export const SESSION_COOKIE_NAME = 'interconnection_sid';
 export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 
 export const CODE_HASH_SECRET = (process.env.CODE_HASH_SECRET || '').trim();
+
+export const BREVO_API_KEY = (process.env.BREVO_API_KEY || '').replace(/['"]/g, '').trim();
 
 export const SMTP_HOST = (process.env.SMTP_HOST || '').trim();
 export const SMTP_PORT = Number(process.env.SMTP_PORT) || 465;
@@ -134,13 +139,12 @@ export const SMTP_USER = (process.env.SMTP_USER || '').replace(/['"]/g, '').trim
 export const SMTP_PASS = (process.env.SMTP_PASS || '')
   .replace(/['"]/g, '')
   .replace(/\s+/g, '');
-export const MAIL_FROM_NAME = (process.env.MAIL_FROM_NAME || '').replace(/['"]/g, '').trim() || 'Meshly';
-export const MAIL_FROM_ADDRESS = (process.env.MAIL_FROM_ADDRESS || SMTP_USER)
-  .replace(/['"]/g, '')
-  .trim();
+export const MAIL_FROM_NAME = (process.env.MAIL_FROM_NAME || '').replace(/['"]/g, '').trim();
+export const MAIL_FROM_ADDRESS = (process.env.MAIL_FROM_ADDRESS || '').replace(/['"]/g, '').trim();
 
 const PLACEHOLDER_VALUES = new Set([
   'replace-with-a-64-char-random-hex-secret',
+  'your-brevo-api-key',
   'your-email@gmail.com',
   'your-gmail@gmail.com',
   'your-16-char-app-password',
@@ -156,13 +160,21 @@ export function getMissingEmailEnvVars(): string[] {
   };
 
   check('CODE_HASH_SECRET', CODE_HASH_SECRET);
-  check('SMTP_HOST', SMTP_HOST);
-  check('SMTP_PORT', process.env.SMTP_PORT);
-  check('SMTP_SECURE', process.env.SMTP_SECURE);
-  check('SMTP_USER', SMTP_USER);
-  check('SMTP_PASS', SMTP_PASS);
-  check('MAIL_FROM_NAME', process.env.MAIL_FROM_NAME);
+  check('MAIL_FROM_NAME', MAIL_FROM_NAME);
   check('MAIL_FROM_ADDRESS', MAIL_FROM_ADDRESS);
+
+  if (BREVO_API_KEY) {
+    check('BREVO_API_KEY', BREVO_API_KEY);
+  } else if (SMTP_HOST) {
+    check('SMTP_HOST', SMTP_HOST);
+    check('SMTP_PORT', process.env.SMTP_PORT);
+    check('SMTP_SECURE', process.env.SMTP_SECURE);
+    check('SMTP_USER', SMTP_USER);
+    check('SMTP_PASS', SMTP_PASS);
+  } else {
+    missing.push('BREVO_API_KEY');
+  }
+
   return missing;
 }
 

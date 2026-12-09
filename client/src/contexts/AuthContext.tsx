@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { api } from '../services/api';
+import { ApiError, api, clearAuthToken, setAuthToken } from '../services/api';
 import { User } from '../types';
 
 interface AuthContextValue {
@@ -22,7 +22,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       const data = await api.me();
       setUser(data.user);
-    } catch {
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        clearAuthToken();
+      }
       setUser(null);
     } finally {
       setLoading(false);
@@ -35,12 +38,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = useCallback(async (identifier: string, password: string) => {
     const data = await api.login({ identifier, password });
+    if (data.token) {
+      setAuthToken(data.token);
+    }
     setUser(data.user);
     return data.user;
   }, []);
 
   const verifyRegistrationCode = useCallback(async (email: string, code: string) => {
     const data = await api.verifyRegistrationCode({ email, code });
+    if (data.token) {
+      setAuthToken(data.token);
+    }
     setUser(data.user);
     return data.user;
   }, []);
@@ -49,6 +58,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     try {
       await api.logout();
     } finally {
+      clearAuthToken();
       setUser(null);
     }
   }, []);

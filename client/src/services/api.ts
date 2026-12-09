@@ -26,12 +26,47 @@ export class ApiError extends Error {
   }
 }
 
+const AUTH_TOKEN_KEY = 'meshly_session_token';
+
+export function getAuthToken(): string | null {
+  try {
+    return window.localStorage.getItem(AUTH_TOKEN_KEY);
+  } catch {
+    return null;
+  }
+}
+
+export function setAuthToken(token: string | undefined | null): void {
+  try {
+    if (token && token.trim()) {
+      window.localStorage.setItem(AUTH_TOKEN_KEY, token.trim());
+    } else {
+      window.localStorage.removeItem(AUTH_TOKEN_KEY);
+    }
+  } catch {
+    // Ignore storage errors in restricted webviews
+  }
+}
+
+export function clearAuthToken(): void {
+  try {
+    window.localStorage.removeItem(AUTH_TOKEN_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = {};
 
   if (!isFormData) {
     headers['Content-Type'] = 'application/json';
+  }
+
+  const token = getAuthToken();
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
   }
 
   const response = await fetch(apiUrl(url), {
@@ -90,13 +125,13 @@ export const api = {
     }),
 
   verifyRegistrationCode: (payload: { email: string; code: string }) =>
-    apiFetch<{ user: User }>('/api/auth/register/verify-code', {
+    apiFetch<{ user: User; token?: string }>('/api/auth/register/verify-code', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
 
   login: (payload: { identifier: string; password: string }) =>
-    apiFetch<{ user: User }>('/api/auth/login', {
+    apiFetch<{ user: User; token?: string }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),

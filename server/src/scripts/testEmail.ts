@@ -1,4 +1,5 @@
 import {
+  BREVO_API_KEY,
   LOADED_ENV_PATH,
   MAIL_FROM_ADDRESS,
   SMTP_HOST,
@@ -23,9 +24,15 @@ async function main(): Promise<void> {
     process.exit(1);
   }
 
-  console.log(
-    `Testing SMTP connection to ${SMTP_HOST || '(unset)'}:${SMTP_PORT} (secure=${SMTP_SECURE}) -> recipient: ${recipient}`
-  );
+  if (BREVO_API_KEY) {
+    console.log(
+      `Testing Brevo HTTPS API (sender: ${MAIL_FROM_ADDRESS || '(unset)'}) -> recipient: ${recipient}`
+    );
+  } else {
+    console.log(
+      `Testing SMTP connection to ${SMTP_HOST || '(unset)'}:${SMTP_PORT} (secure=${SMTP_SECURE}) -> recipient: ${recipient}`
+    );
+  }
 
   try {
     const result = await verifyAndSendTestEmail(recipient);

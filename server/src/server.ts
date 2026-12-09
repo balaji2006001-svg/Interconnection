@@ -9,6 +9,7 @@ import {
   ALLOWED_ORIGINS,
   CLIENT_DIST_DIR,
   CLIENT_URL,
+  COOKIE_DOMAIN,
   DATABASE_URL,
   HOST,
   LOADED_ENV_PATH,
@@ -136,6 +137,7 @@ async function bootstrap(): Promise<void> {
       }`
     );
     console.log(`  CLIENT_URL    : ${CLIENT_URL || 'Not set (local dev origins only)'}`);
+    console.log(`  COOKIE_DOMAIN : ${COOKIE_DOMAIN || 'Not set (host-only cookie)'}`);
     console.log(`  CORS origins  : ${ALLOWED_ORIGINS.join(', ')}`);
     if (missingEnv.length > 0) {
       console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);

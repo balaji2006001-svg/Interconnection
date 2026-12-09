@@ -1,7 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import crypto from 'crypto';
 import { query, queryOne } from '../database/db';
-import { SESSION_COOKIE_NAME, SESSION_DURATION_MS } from '../config/env';
+import { COOKIE_DOMAIN, SESSION_COOKIE_NAME, SESSION_DURATION_MS } from '../config/env';
 import { PublicUser } from '../types';
 
 interface SessionUserRow extends PublicUser {
@@ -61,26 +61,78 @@ export async function createSession(userId: number, req: Request): Promise<strin
   return sessionId;
 }
 
-export function setSessionCookie(res: Response, sessionId: string, req: Request): void {
-  const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
+function hostMatchesDomain(hostname: string | undefined, domain: string | undefined): boolean {
+  if (!hostname || !domain) return false;
+  const bareDomain = domain.replace(/^\.+/, '').toLowerCase();
+  const host = hostname.toLowerCase();
+  return Boolean(bareDomain) && (host === bareDomain || host.endsWith(`.${bareDomain}`));
+}
 
-  res.cookie(SESSION_COOKIE_NAME, sessionId, {
+function getRequestOriginHostname(req: Request): string | undefined {
+  const origin = req.get('origin');
+  if (!origin) return undefined;
+  try {
+    return new URL(origin).hostname;
+  } catch {
+    return undefined;
+  }
+}
+
+function buildCookieOptions(req: Request): {
+  httpOnly: true;
+  sameSite: 'lax' | 'none';
+  secure: boolean;
+  path: '/';
+  domain?: string;
+} {
+  const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
+  const reqHostMatches = hostMatchesDomain(req.hostname, COOKIE_DOMAIN);
+  const originHost = getRequestOriginHostname(req);
+  const isSameSiteWithDomain =
+    reqHostMatches && (!originHost || hostMatchesDomain(originHost, COOKIE_DOMAIN));
+
+  const sameSite: 'lax' | 'none' = isSameSiteWithDomain ? 'lax' : isHttps ? 'none' : 'lax';
+
+  return {
     httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
+    sameSite,
     secure: isHttps,
-    maxAge: SESSION_DURATION_MS,
     path: '/',
+    ...(reqHostMatches && COOKIE_DOMAIN ? { domain: COOKIE_DOMAIN } : {}),
+  };
+}
+
+export function extractSessionIdFromRequest(req: Request): string | undefined {
+  const cookieToken = req.cookies?.[SESSION_COOKIE_NAME];
+  if (typeof cookieToken === 'string' && cookieToken.trim().length > 0) {
+    return cookieToken.trim();
+  }
+
+  const authHeader = req.get('authorization');
+  if (typeof authHeader === 'string') {
+    const match = authHeader.match(/^Bearer\s+(.+)$/i);
+    if (match && match[1].trim().length > 0) {
+      return match[1].trim();
+    }
+  }
+
+  return undefined;
+}
+
+export function setSessionCookie(res: Response, sessionId: string, req: Request): void {
+  res.cookie(SESSION_COOKIE_NAME, sessionId, {
+    ...buildCookieOptions(req),
+    maxAge: SESSION_DURATION_MS,
   });
 }
 
 export function clearSessionCookie(res: Response, req: Request): void {
-  const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
-  res.clearCookie(SESSION_COOKIE_NAME, {
-    httpOnly: true,
-    sameSite: isHttps ? 'none' : 'lax',
-    secure: isHttps,
-    path: '/',
-  });
+  const opts = buildCookieOptions(req);
+  res.clearCookie(SESSION_COOKIE_NAME, opts);
+  if (opts.domain) {
+    const { domain: _ignored, ...hostOnlyOpts } = opts;
+    res.clearCookie(SESSION_COOKIE_NAME, hostOnlyOpts);
+  }
 }
 
 export async function deleteSessionById(sessionId: string): Promise<void> {
@@ -88,8 +140,8 @@ export async function deleteSessionById(sessionId: string): Promise<void> {
 }
 
 export async function optionalAuth(req: Request, _res: Response, next: NextFunction): Promise<void> {
-  const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
-  if (typeof sessionId === 'string' && sessionId.length > 0) {
+  const sessionId = extractSessionIdFromRequest(req);
+  if (sessionId) {
     const user = await getUserBySessionId(sessionId);
     if (user) {
       req.user = user;
@@ -100,8 +152,8 @@ export async function optionalAuth(req: Request, _res: Response, next: NextFunct
 }
 
 export async function requireAuth(req: Request, res: Response, next: NextFunction): Promise<void> {
-  const sessionId = req.cookies?.[SESSION_COOKIE_NAME];
-  if (typeof sessionId !== 'string' || sessionId.length === 0) {
+  const sessionId = extractSessionIdFromRequest(req);
+  if (!sessionId) {
     res.status(401).json({ error: 'Authentication required. Please log in.' });
     return;
   }

@@ -87,6 +87,8 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
         callback(null, isOriginAllowed(origin));
       },
       credentials: true,
+      methods: ['GET', 'POST'],
+      allowedHeaders: ['Content-Type', 'Authorization'],
     },
     pingInterval: 15000,
     pingTimeout: 10000,
@@ -94,12 +96,28 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
 
   io.use(async (socket: AuthenticatedSocket, next) => {
     try {
+      let sessionId: string | undefined;
+
       const rawCookie = socket.handshake.headers.cookie;
-      if (!rawCookie) {
-        return next(new Error('Unauthorized'));
+      if (rawCookie) {
+        const parsed = parseCookie(rawCookie);
+        if (parsed[SESSION_COOKIE_NAME]) {
+          sessionId = parsed[SESSION_COOKIE_NAME].trim();
+        }
       }
-      const parsed = parseCookie(rawCookie);
-      const sessionId = parsed[SESSION_COOKIE_NAME];
+
+      if (!sessionId && typeof socket.handshake.auth?.token === 'string') {
+        const token = socket.handshake.auth.token.trim();
+        if (token) sessionId = token;
+      }
+
+      if (!sessionId && typeof socket.handshake.headers.authorization === 'string') {
+        const match = socket.handshake.headers.authorization.match(/^Bearer\s+(.+)$/i);
+        if (match && match[1].trim()) {
+          sessionId = match[1].trim();
+        }
+      }
+
       if (!sessionId) {
         return next(new Error('Unauthorized'));
       }

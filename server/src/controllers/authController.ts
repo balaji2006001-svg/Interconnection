@@ -470,7 +470,7 @@ export async function verifyRegistrationCode(req: Request, res: Response): Promi
 
     const sessionId = await createSession(createdUser.id, req);
     setSessionCookie(res, sessionId, req);
-    res.status(201).json({ user: toPublicUser(createdUser) });
+    res.status(201).json({ user: toPublicUser(createdUser), token: sessionId });
   } catch (err) {
     const typed = err as Error & { status?: number; code?: string };
     if (typed.status === 409) {
@@ -520,6 +520,7 @@ export async function login(req: Request, res: Response): Promise<void> {
 
   res.status(200).json({
     user: toPublicUser(userRow),
+    token: sessionId,
   });
 }
 

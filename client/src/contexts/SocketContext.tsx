@@ -2,7 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useMemo, useS
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
-import { api } from '../services/api';
+import { api, getAuthToken } from '../services/api';
 import { API_BASE_URL } from '../config/env';
 import { NotificationItem, UserCard } from '../types';
 
@@ -52,8 +52,10 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const token = getAuthToken();
     const newSocket = io(API_BASE_URL, {
       withCredentials: true,
+      ...(token ? { auth: { token } } : {}),
       transports: ['websocket', 'polling'],
       reconnection: true,
       reconnectionAttempts: Infinity,
