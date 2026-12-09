@@ -17,9 +17,78 @@ if (fs.existsSync(rootEnvPath)) {
   LOADED_ENV_PATH = serverEnvPath;
 }
 
+export function cleanDatabaseUrl(raw: string | undefined): string {
+  let value = (raw || '').trim();
+  while (
+    value.length >= 2 &&
+    ((value.startsWith('"') && value.endsWith('"')) || (value.startsWith("'") && value.endsWith("'")))
+  ) {
+    value = value.slice(1, -1).trim();
+  }
+  return value.replace(/^['"]+|['"]+$/g, '').trim();
+}
+
+export interface ParsedDatabaseUrl {
+  url: string;
+  protocol: string;
+  hostname: string;
+}
+
+export function validateDatabaseUrl(
+  name: string,
+  rawValue: string | undefined
+): { ok: true; value: ParsedDatabaseUrl } | { ok: false; error: string } {
+  const cleaned = cleanDatabaseUrl(rawValue);
+
+  if (!cleaned) {
+    return {
+      ok: false,
+      error: `[DB] ${name} is missing or empty. Set ${name} to a valid connection string starting with "postgresql://" or "postgres://".`,
+    };
+  }
+
+  if (!/^(postgres|postgresql):\/\//i.test(cleaned)) {
+    let hint = 'Make sure the value starts with "postgresql://" or "postgres://".';
+    if (/^psql\s+/i.test(cleaned)) {
+      hint = 'Remove the leading "psql" command and quotes — paste only the "postgresql://..." URL.';
+    } else if (/^[A-Z0-9_]+=/i.test(cleaned)) {
+      hint = `Remove the leading "${name}=" prefix — set only the "postgresql://..." URL as the value.`;
+    } else if (cleaned.toLowerCase().includes('your-neon')) {
+      hint = 'Replace the placeholder text with your real Neon PostgreSQL connection string.';
+    }
+    return {
+      ok: false,
+      error: `[DB] Invalid ${name}: does not start with "postgres://" or "postgresql://". ${hint}`,
+    };
+  }
+
+  try {
+    const parsed = new URL(cleaned);
+    if (!parsed.hostname || parsed.hostname.toLowerCase() === 'base') {
+      return {
+        ok: false,
+        error: `[DB] Invalid ${name}: missing or invalid database hostname. Ensure there are no spaces or stray characters around the host.`,
+      };
+    }
+    return {
+      ok: true,
+      value: {
+        url: cleaned,
+        protocol: parsed.protocol.replace(/:$/, ''),
+        hostname: parsed.hostname,
+      },
+    };
+  } catch {
+    return {
+      ok: false,
+      error: `[DB] Invalid ${name}: URL could not be parsed. Check for unencoded special characters or whitespace in the connection string.`,
+    };
+  }
+}
+
 export const SCHEMA_PATH = path.join(ROOT_DIR, 'database', 'schema.sql');
-export const DATABASE_URL = (process.env.DATABASE_URL || '').trim();
-export const DATABASE_URL_UNPOOLED = (process.env.DATABASE_URL_UNPOOLED || DATABASE_URL).trim();
+export const DATABASE_URL = cleanDatabaseUrl(process.env.DATABASE_URL);
+export const DATABASE_URL_UNPOOLED = cleanDatabaseUrl(process.env.DATABASE_URL_UNPOOLED) || DATABASE_URL;
 export const UPLOADS_DIR = path.join(SERVER_DIR, 'uploads');
 export const PRIVATE_UPLOADS_DIR = path.join(SERVER_DIR, 'private-uploads');
 export const PRIVATE_CHANNEL_UPLOADS_DIR = path.join(PRIVATE_UPLOADS_DIR, 'channels');

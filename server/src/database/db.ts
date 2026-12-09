@@ -5,15 +5,39 @@ import {
   DATABASE_URL,
   DATABASE_URL_UNPOOLED,
   PRIVATE_CHANNEL_UPLOADS_DIR,
+  ParsedDatabaseUrl,
   SCHEMA_PATH,
   UPLOADS_DIR,
+  validateDatabaseUrl,
 } from '../config/env';
 
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(PRIVATE_CHANNEL_UPLOADS_DIR, { recursive: true });
 
-if (!DATABASE_URL) {
-  console.warn('[DB] DATABASE_URL is not set in .env. PostgreSQL queries will fail until configured.');
+function requireValidDatabaseUrl(name: string, rawValue: string): ParsedDatabaseUrl {
+  const result = validateDatabaseUrl(name, rawValue);
+  if (!result.ok) {
+    console.error(result.error);
+    process.exit(1);
+  }
+  return result.value;
+}
+
+const primaryDb = requireValidDatabaseUrl('DATABASE_URL', DATABASE_URL);
+const migrationDb = requireValidDatabaseUrl(
+  DATABASE_URL_UNPOOLED && DATABASE_URL_UNPOOLED !== DATABASE_URL
+    ? 'DATABASE_URL_UNPOOLED'
+    : 'DATABASE_URL',
+  DATABASE_URL_UNPOOLED || DATABASE_URL
+);
+
+console.log(
+  `[DB] Using DATABASE_URL -> protocol: ${primaryDb.protocol}, hostname: ${primaryDb.hostname}`
+);
+if (migrationDb.url !== primaryDb.url) {
+  console.log(
+    `[DB] Using DATABASE_URL_UNPOOLED -> protocol: ${migrationDb.protocol}, hostname: ${migrationDb.hostname}`
+  );
 }
 
 function getSslConfig(connectionString: string): boolean | { rejectUnauthorized: boolean } {
@@ -28,8 +52,8 @@ function getSslConfig(connectionString: string): boolean | { rejectUnauthorized:
 
 // Pooled connection (-pooler) for application traffic with SSL enabled for Neon
 export const pool = new Pool({
-  connectionString: DATABASE_URL || undefined,
-  ssl: getSslConfig(DATABASE_URL),
+  connectionString: primaryDb.url,
+  ssl: getSslConfig(primaryDb.url),
   max: 10,
   idleTimeoutMillis: 30000,
   connectionTimeoutMillis: 15000,
@@ -99,12 +123,11 @@ export async function initializeDatabase(): Promise<void> {
     throw new Error(`PostgreSQL schema file not found at ${SCHEMA_PATH}`);
   }
   const schemaSql = fs.readFileSync(SCHEMA_PATH, 'utf8');
-  const migrationUrl = DATABASE_URL_UNPOOLED || DATABASE_URL;
 
   // Use direct (non-pooled) connection with SSL for schema creation on startup
   const directPool = new Pool({
-    connectionString: migrationUrl || undefined,
-    ssl: getSslConfig(migrationUrl),
+    connectionString: migrationDb.url,
+    ssl: getSslConfig(migrationDb.url),
     max: 1,
     connectionTimeoutMillis: 20000,
   });

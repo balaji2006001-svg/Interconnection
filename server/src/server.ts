@@ -16,6 +16,7 @@ import {
   UPLOADS_DIR,
   getMissingEmailEnvVars,
   isOriginAllowed,
+  validateDatabaseUrl,
 } from './config/env';
 import { getLocalIPv4Addresses } from './config/network';
 import { cleanupExpiredSessions, initializeDatabase } from './database/db';
@@ -122,11 +123,18 @@ async function bootstrap(): Promise<void> {
   httpServer.listen(PORT, HOST, () => {
     const addresses = getLocalIPv4Addresses(PORT);
     const missingEnv = getMissingEmailEnvVars();
+    const dbSummary = validateDatabaseUrl('DATABASE_URL', DATABASE_URL);
     console.log('\n====================================================');
     console.log('  Meshly — Bring what matters together.');
     console.log('====================================================');
     console.log(`  Env file      : ${LOADED_ENV_PATH ?? 'Not found (.env missing)'}`);
-    console.log(`  Database      : ${DATABASE_URL ? 'Neon Lakebase Postgres (configured)' : 'MISSING DATABASE_URL'}`);
+    console.log(
+      `  Database      : ${
+        dbSummary.ok
+          ? `${dbSummary.value.protocol}://${dbSummary.value.hostname}`
+          : 'INVALID / MISSING DATABASE_URL'
+      }`
+    );
     console.log(`  CLIENT_URL    : ${CLIENT_URL || 'Not set (local dev origins only)'}`);
     console.log(`  CORS origins  : ${ALLOWED_ORIGINS.join(', ')}`);
     if (missingEnv.length > 0) {
