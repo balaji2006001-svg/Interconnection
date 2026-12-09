@@ -1,3 +1,4 @@
+import { apiUrl } from '../config/env';
 import {
   Channel,
   ChannelJoinRequest,
@@ -33,7 +34,7 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers['Content-Type'] = 'application/json';
   }
 
-  const response = await fetch(url, {
+  const response = await fetch(apiUrl(url), {
     ...options,
     credentials: 'include',
     headers: {

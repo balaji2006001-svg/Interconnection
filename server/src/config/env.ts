@@ -28,6 +28,28 @@ export const CLIENT_DIST_DIR = path.join(ROOT_DIR, 'client', 'dist');
 export const PORT = Number(process.env.PORT) || 3000;
 export const HOST = '0.0.0.0';
 
+const DEFAULT_DEV_ORIGINS = ['http://localhost:5173', 'http://127.0.0.1:5173'];
+
+function normalizeOrigin(origin: string): string {
+  return origin.replace(/['"]/g, '').trim().replace(/\/+$/, '');
+}
+
+export const CLIENT_URL = normalizeOrigin(process.env.CLIENT_URL || '');
+
+export const ALLOWED_ORIGINS: string[] = Array.from(
+  new Set([
+    ...DEFAULT_DEV_ORIGINS,
+    ...CLIENT_URL.split(',')
+      .map(normalizeOrigin)
+      .filter(Boolean),
+  ])
+);
+
+export function isOriginAllowed(origin?: string): boolean {
+  if (!origin) return true;
+  return ALLOWED_ORIGINS.includes(normalizeOrigin(origin));
+}
+
 export const SESSION_COOKIE_NAME = 'interconnection_sid';
 export const SESSION_DURATION_MS = 7 * 24 * 60 * 60 * 1000; // 7 days
 

@@ -1,7 +1,7 @@
 import { Server as HttpServer } from 'http';
 import { Server as SocketIOServer, Socket } from 'socket.io';
 import { parse as parseCookie } from 'cookie';
-import { SESSION_COOKIE_NAME } from '../config/env';
+import { SESSION_COOKIE_NAME, isOriginAllowed } from '../config/env';
 import { getUserBySessionId } from '../middleware/auth';
 import { queryAll, queryOne } from '../database/db';
 import { PublicUser } from '../types';
@@ -83,7 +83,9 @@ async function broadcastOnlineUsersSync(): Promise<void> {
 export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
   const io = new SocketIOServer(httpServer, {
     cors: {
-      origin: true,
+      origin: (origin, callback) => {
+        callback(null, isOriginAllowed(origin));
+      },
       credentials: true,
     },
     pingInterval: 15000,

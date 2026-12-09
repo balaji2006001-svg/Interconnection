@@ -12,6 +12,7 @@ import {
   Check,
   Maximize2,
 } from 'lucide-react';
+import { apiUrl } from '../config/env';
 import { Comment, Post } from '../types';
 import { Avatar } from './Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -381,7 +382,7 @@ export function PostCard({
           <div className="px-4 sm:px-5 pb-3">
             <div className="relative group rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
               <img
-                src={post.image_path}
+                src={apiUrl(post.image_path)}
                 alt="Post attachment"
                 loading="lazy"
                 onClick={() => setLightboxOpen(true)}
@@ -547,7 +548,7 @@ export function PostCard({
             <X className="w-6 h-6" />
           </button>
           <img
-            src={post.image_path}
+            src={apiUrl(post.image_path)}
             alt="Full size post"
             className="max-w-full max-h-[90vh] rounded-xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}

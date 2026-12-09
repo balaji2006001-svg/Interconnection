@@ -3,6 +3,7 @@ import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { api } from '../services/api';
+import { API_BASE_URL } from '../config/env';
 import { NotificationItem, UserCard } from '../types';
 
 interface SocketContextValue {
@@ -51,7 +52,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const newSocket = io({
+    const newSocket = io(API_BASE_URL, {
       withCredentials: true,
       transports: ['websocket', 'polling'],
       reconnection: true,

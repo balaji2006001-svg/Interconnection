@@ -66,7 +66,7 @@ export function setSessionCookie(res: Response, sessionId: string, req: Request)
 
   res.cookie(SESSION_COOKIE_NAME, sessionId, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
     maxAge: SESSION_DURATION_MS,
     path: '/',
@@ -77,7 +77,7 @@ export function clearSessionCookie(res: Response, req: Request): void {
   const isHttps = req.secure || req.get('x-forwarded-proto') === 'https';
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
-    sameSite: 'lax',
+    sameSite: isHttps ? 'none' : 'lax',
     secure: isHttps,
     path: '/',
   });

@@ -1,3 +1,4 @@
+import { apiUrl } from '../config/env';
 import { getInitials } from '../utils/format';
 
 interface AvatarProps {
@@ -29,7 +30,7 @@ export function Avatar({ name, src, size = 'md', isOnline, className = '' }: Ava
     <div className={`relative inline-flex shrink-0 ${className}`}>
       {src ? (
         <img
-          src={src}
+          src={apiUrl(src)}
           alt={name}
           className={`${SIZE_CLASSES[size]} rounded-full object-cover ring-2 ring-slate-200/80 dark:ring-slate-800 bg-slate-200 dark:bg-slate-800`}
         />

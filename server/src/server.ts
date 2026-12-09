@@ -3,15 +3,19 @@ import path from 'path';
 import http from 'http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import cors from 'cors';
 import helmet from 'helmet';
 import {
+  ALLOWED_ORIGINS,
   CLIENT_DIST_DIR,
+  CLIENT_URL,
   DATABASE_URL,
   HOST,
   LOADED_ENV_PATH,
   PORT,
   UPLOADS_DIR,
   getMissingEmailEnvVars,
+  isOriginAllowed,
 } from './config/env';
 import { getLocalIPv4Addresses } from './config/network';
 import { cleanupExpiredSessions, initializeDatabase } from './database/db';
@@ -25,15 +29,28 @@ import notificationsRoutes from './routes/notificationsRoutes';
 import channelsRoutes from './routes/channelsRoutes';
 
 const app = express();
+app.set('trust proxy', 1);
 const httpServer = http.createServer(app);
 
 initializeSocketIO(httpServer);
 
-// Configure Helmet for plain HTTP LAN access (no upgrade-insecure-requests or COOP warnings)
+const corsOptions: cors.CorsOptions = {
+  origin: (origin, callback) => {
+    callback(null, isOriginAllowed(origin));
+  },
+  credentials: true,
+  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+};
+
+app.use(cors(corsOptions));
+
+// Configure Helmet for plain HTTP LAN access and cross-origin frontend image loading
 app.use(
   helmet({
     contentSecurityPolicy: false,
     crossOriginOpenerPolicy: false,
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
     originAgentCluster: false,
   })
 );
@@ -110,6 +127,8 @@ async function bootstrap(): Promise<void> {
     console.log('====================================================');
     console.log(`  Env file      : ${LOADED_ENV_PATH ?? 'Not found (.env missing)'}`);
     console.log(`  Database      : ${DATABASE_URL ? 'Neon Lakebase Postgres (configured)' : 'MISSING DATABASE_URL'}`);
+    console.log(`  CLIENT_URL    : ${CLIENT_URL || 'Not set (local dev origins only)'}`);
+    console.log(`  CORS origins  : ${ALLOWED_ORIGINS.join(', ')}`);
     if (missingEnv.length > 0) {
       console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);
     }
