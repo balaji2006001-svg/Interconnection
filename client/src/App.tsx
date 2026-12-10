@@ -1,55 +1,105 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { ThemeProvider } from './contexts/ThemeContext';
 import { ToastProvider } from './contexts/ToastContext';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { SocketProvider } from './contexts/SocketContext';
-import { LoadingSpinner } from './components/LoadingSpinner';
+import { PostSkeleton } from './components/LoadingSpinner';
 import { SplashScreen } from './components/SplashScreen';
-import { WelcomePage } from './pages/WelcomePage';
-import { RegisterPage } from './pages/RegisterPage';
-import { LoginPage } from './pages/LoginPage';
-import { FeedPage } from './pages/FeedPage';
-import { CreatePostPage } from './pages/CreatePostPage';
-import { PostDetailPage } from './pages/PostDetailPage';
-import { ProfilePage } from './pages/ProfilePage';
-import { SearchPage } from './pages/SearchPage';
-import { FollowRequestsPage } from './pages/FollowRequestsPage';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { ChannelsPage } from './pages/ChannelsPage';
-import { ChannelDetailPage } from './pages/ChannelDetailPage';
-import { AboutPage } from './pages/AboutPage';
-import { PrivacyPolicyPage } from './pages/PrivacyPolicyPage';
+import { AppLayout } from './components/AppLayout';
+import { ServerWakeBanner } from './components/ServerWakeBanner';
+
+const WelcomePage = lazy(() =>
+  import('./pages/WelcomePage').then((m) => ({ default: m.WelcomePage }))
+);
+const RegisterPage = lazy(() =>
+  import('./pages/RegisterPage').then((m) => ({ default: m.RegisterPage }))
+);
+const LoginPage = lazy(() =>
+  import('./pages/LoginPage').then((m) => ({ default: m.LoginPage }))
+);
+const FeedPage = lazy(() =>
+  import('./pages/FeedPage').then((m) => ({ default: m.FeedPage }))
+);
+const CreatePostPage = lazy(() =>
+  import('./pages/CreatePostPage').then((m) => ({ default: m.CreatePostPage }))
+);
+const PostDetailPage = lazy(() =>
+  import('./pages/PostDetailPage').then((m) => ({ default: m.PostDetailPage }))
+);
+const ProfilePage = lazy(() =>
+  import('./pages/ProfilePage').then((m) => ({ default: m.ProfilePage }))
+);
+const SearchPage = lazy(() =>
+  import('./pages/SearchPage').then((m) => ({ default: m.SearchPage }))
+);
+const FollowRequestsPage = lazy(() =>
+  import('./pages/FollowRequestsPage').then((m) => ({ default: m.FollowRequestsPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const MessagesPage = lazy(() =>
+  import('./pages/MessagesPage').then((m) => ({ default: m.MessagesPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const ChannelsPage = lazy(() =>
+  import('./pages/ChannelsPage').then((m) => ({ default: m.ChannelsPage }))
+);
+const ChannelDetailPage = lazy(() =>
+  import('./pages/ChannelDetailPage').then((m) => ({ default: m.ChannelDetailPage }))
+);
+const AboutPage = lazy(() =>
+  import('./pages/AboutPage').then((m) => ({ default: m.AboutPage }))
+);
+const PrivacyPolicyPage = lazy(() =>
+  import('./pages/PrivacyPolicyPage').then((m) => ({ default: m.PrivacyPolicyPage }))
+);
+const TermsPage = lazy(() =>
+  import('./pages/TermsPage').then((m) => ({ default: m.TermsPage }))
+);
+
+function AppShellSkeleton() {
+  return (
+    <AppLayout>
+      <div className="space-y-4">
+        <PostSkeleton />
+        <PostSkeleton />
+      </div>
+    </AppLayout>
+  );
+}
+
+function PublicRouteFallback() {
+  return (
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex items-center justify-center p-4">
+      <div className="w-8 h-8 rounded-full border-3 border-[#1F7A7A]/25 border-t-[#1F7A7A] animate-spin" />
+    </div>
+  );
+}
 
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <LoadingSpinner label="Connecting to Meshly..." />
-      </div>
-    );
+    return <AppShellSkeleton />;
   }
   if (!user) {
     return <Navigate to="/login" replace />;
   }
-  return <>{children}</>;
+  return <Suspense fallback={<AppShellSkeleton />}>{children}</Suspense>;
 }
 
 function PublicOnlyRoute({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
   if (loading) {
-    return (
-      <div className="min-h-screen flex items-center justify-center bg-slate-50 dark:bg-slate-950">
-        <LoadingSpinner label="Loading..." />
-      </div>
-    );
+    return <PublicRouteFallback />;
   }
   if (user) {
     return <Navigate to="/feed" replace />;
   }
-  return <>{children}</>;
+  return <Suspense fallback={<PublicRouteFallback />}>{children}</Suspense>;
 }
 
 function AppRoutes() {
@@ -146,6 +196,22 @@ function AppRoutes() {
         }
       />
       <Route
+        path="/messages"
+        element={
+          <ProtectedRoute>
+            <MessagesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/messages/:userId"
+        element={
+          <ProtectedRoute>
+            <MessagesPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
         path="/channels"
         element={
           <ProtectedRoute>
@@ -161,8 +227,30 @@ function AppRoutes() {
           </ProtectedRoute>
         }
       />
-      <Route path="/about" element={<AboutPage />} />
-      <Route path="/privacy" element={<PrivacyPolicyPage />} />
+      <Route
+        path="/about"
+        element={
+          <Suspense fallback={<PublicRouteFallback />}>
+            <AboutPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/privacy"
+        element={
+          <Suspense fallback={<PublicRouteFallback />}>
+            <PrivacyPolicyPage />
+          </Suspense>
+        }
+      />
+      <Route
+        path="/terms"
+        element={
+          <Suspense fallback={<PublicRouteFallback />}>
+            <TermsPage />
+          </Suspense>
+        }
+      />
       <Route
         path="/settings"
         element={
@@ -178,35 +266,22 @@ function AppRoutes() {
 }
 
 function ColdStartGate({ children }: { children: React.ReactNode }) {
-  const { loading } = useAuth();
-  const [minDelayDone, setMinDelayDone] = useState(false);
   const [fadingOut, setFadingOut] = useState(false);
   const [splashDone, setSplashDone] = useState(false);
 
+  // Cap startup splash to ~2s without blocking on /api/auth/me or Render cold starts
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setMinDelayDone(true);
-    }, 2500);
-    return () => clearTimeout(timer);
+    const fadeTimer = window.setTimeout(() => setFadingOut(true), 1700);
+    const doneTimer = window.setTimeout(() => setSplashDone(true), 2050);
+    return () => {
+      window.clearTimeout(fadeTimer);
+      window.clearTimeout(doneTimer);
+    };
   }, []);
-
-  useEffect(() => {
-    if (minDelayDone && !loading && !fadingOut) {
-      setFadingOut(true);
-    }
-  }, [minDelayDone, loading, fadingOut]);
-
-  useEffect(() => {
-    if (!fadingOut) return;
-    const fadeTimer = setTimeout(() => {
-      setSplashDone(true);
-    }, 500);
-    return () => clearTimeout(fadeTimer);
-  }, [fadingOut]);
 
   return (
     <>
-      {!loading && children}
+      {children}
       {!splashDone && <SplashScreen fadingOut={fadingOut} />}
     </>
   );
@@ -220,6 +295,7 @@ export function App() {
           <SocketProvider>
             <BrowserRouter>
               <ColdStartGate>
+                <ServerWakeBanner />
                 <AppRoutes />
               </ColdStartGate>
             </BrowserRouter>

@@ -3,6 +3,7 @@ import {
   acceptFollowRequest,
   blockUser,
   declineFollowRequest,
+  deleteMyAccount,
   followUser,
   getBlockedUsers,
   getFollowers,
@@ -32,6 +33,7 @@ router.post('/follow-requests/:followerId/decline', writeRateLimiter, declineFol
 router.get('/blocked', getBlockedUsers);
 router.put('/privacy-settings', writeRateLimiter, updatePrivacySettings);
 router.put('/profile', writeRateLimiter, uploadImage.single('profile_image'), updateProfile);
+router.delete('/me', writeRateLimiter, deleteMyAccount);
 
 router.get('/:id', getUserProfile);
 router.get('/:id/followers', getFollowers);

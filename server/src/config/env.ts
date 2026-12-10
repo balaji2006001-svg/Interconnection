@@ -187,15 +187,41 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
 ]);
 export const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
 
-export const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '')
+export const CLOUDINARY_URL = (process.env.CLOUDINARY_URL || '')
   .replace(/['"]/g, '')
   .trim();
-export const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '')
-  .replace(/['"]/g, '')
-  .trim();
-export const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || '')
-  .replace(/['"]/g, '')
-  .trim();
+
+function parseCloudinaryUrl(rawUrl: string): {
+  cloudName: string;
+  apiKey: string;
+  apiSecret: string;
+} {
+  if (!rawUrl || !rawUrl.toLowerCase().startsWith('cloudinary://')) {
+    return { cloudName: '', apiKey: '', apiSecret: '' };
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return {
+      cloudName: decodeURIComponent(parsed.hostname || '').trim(),
+      apiKey: decodeURIComponent(parsed.username || '').trim(),
+      apiSecret: decodeURIComponent(parsed.password || '').trim(),
+    };
+  } catch {
+    return { cloudName: '', apiKey: '', apiSecret: '' };
+  }
+}
+
+const parsedCloudinary = parseCloudinaryUrl(CLOUDINARY_URL);
+
+export const CLOUDINARY_CLOUD_NAME =
+  (process.env.CLOUDINARY_CLOUD_NAME || '').replace(/['"]/g, '').trim() ||
+  parsedCloudinary.cloudName;
+export const CLOUDINARY_API_KEY =
+  (process.env.CLOUDINARY_API_KEY || '').replace(/['"]/g, '').trim() ||
+  parsedCloudinary.apiKey;
+export const CLOUDINARY_API_SECRET =
+  (process.env.CLOUDINARY_API_SECRET || '').replace(/['"]/g, '').trim() ||
+  parsedCloudinary.apiSecret;
 export const isCloudinaryConfigured = Boolean(
   CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET
 );

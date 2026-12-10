@@ -1,6 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
+  Bookmark,
   Heart,
   MessageCircle,
   Share2,
@@ -55,8 +56,12 @@ export function PostCard({
   const [commentText, setCommentText] = useState('');
   const [submittingComment, setSubmittingComment] = useState(false);
   const [liking, setLiking] = useState(false);
+  const [savingBookmark, setSavingBookmark] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
   const [imageBroken, setImageBroken] = useState(false);
+  const [showHeartBurst, setShowHeartBurst] = useState(false);
+  const [captionExpanded, setCaptionExpanded] = useState(false);
+  const lastTapRef = useRef<number>(0);
 
   useEffect(() => {
     setEditText(post.content);
@@ -224,8 +229,49 @@ export function PostCard({
     }
   };
 
+  const handleDoubleTapImage = () => {
+    const now = Date.now();
+    const delta = now - lastTapRef.current;
+    lastTapRef.current = now;
+    if (delta > 0 && delta < 320) {
+      setShowHeartBurst(true);
+      window.setTimeout(() => setShowHeartBurst(false), 750);
+      if (!post.liked_by_me && !liking) {
+        void handleToggleLike();
+      }
+    }
+  };
+
+  const handleToggleSave = async () => {
+    if (savingBookmark) return;
+    setSavingBookmark(true);
+    const prevSaved = Boolean(post.saved_by_me);
+    onPostUpdated?.({ ...post, saved_by_me: !prevSaved });
+    try {
+      const res = prevSaved ? await api.unsavePost(post.id) : await api.savePost(post.id);
+      onPostUpdated?.({ ...post, saved_by_me: res.saved });
+    } catch (err) {
+      onPostUpdated?.({ ...post, saved_by_me: prevSaved });
+      showToast(err instanceof Error ? err.message : 'Could not update bookmark.', 'error');
+    } finally {
+      setSavingBookmark(false);
+    }
+  };
+
   const handleShare = async () => {
     const shareUrl = `${window.location.origin}/posts/${post.id}`;
+    if (navigator.share) {
+      try {
+        await navigator.share({
+          title: `Post by @${post.author.username}`,
+          text: post.content.slice(0, 100) || 'Check out this post on Meshly',
+          url: shareUrl,
+        });
+        return;
+      } catch {
+        // User cancelled or share unsupported — fall back to clipboard copy
+      }
+    }
     const copied = await copyToClipboard(shareUrl);
     if (copied) {
       showToast('Post link copied to clipboard!', 'success');
@@ -252,7 +298,7 @@ export function PostCard({
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Link
                   to={`/users/${post.author.id}`}
-                  className="font-semibold text-slate-900 dark:text-slate-100 hover:text-indigo-600 dark:hover:text-indigo-400 truncate transition-colors"
+                  className="font-semibold text-slate-900 dark:text-slate-100 hover:text-[#1F7A7A] dark:hover:text-teal-300 truncate transition-colors"
                 >
                   {post.author.full_name}
                 </Link>
@@ -376,19 +422,35 @@ export function PostCard({
             </div>
           ) : (
             post.content && (
-              <p className="text-[15px] text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
-                {post.content}
-              </p>
+              <div className="text-[15px] text-slate-800 dark:text-slate-200 whitespace-pre-wrap break-words leading-relaxed">
+                {post.content.length > 140 && !captionExpanded ? (
+                  <>
+                    {post.content.slice(0, 140)}...{' '}
+                    <button
+                      type="button"
+                      onClick={() => setCaptionExpanded(true)}
+                      className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-[#1F7A7A]"
+                    >
+                      more
+                    </button>
+                  </>
+                ) : (
+                  post.content
+                )}
+              </div>
             )
           )}
         </div>
 
-        {/* Post Image */}
+        {/* Post Image (full-width original aspect ratio + double-tap to like) */}
         {post.image_path && (
-          <div className="px-4 sm:px-5 pb-3">
-            <div className="relative group rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
+          <div className="pb-2">
+            <div
+              className="relative group bg-slate-100 dark:bg-slate-800 border-y border-slate-200/70 dark:border-slate-800 select-none"
+              onClick={handleDoubleTapImage}
+            >
               {imageBroken ? (
-                <div className="flex flex-col items-center justify-center gap-1.5 py-10 px-4 text-slate-400 dark:text-slate-500">
+                <div className="flex flex-col items-center justify-center gap-1.5 py-12 px-4 text-slate-400 dark:text-slate-500">
                   <ImageOff className="w-7 h-7" />
                   <span className="text-xs font-medium">Image unavailable</span>
                 </div>
@@ -396,16 +458,23 @@ export function PostCard({
                 <>
                   <img
                     src={assetUrl(post.image_path)}
-                    alt="Post attachment"
+                    alt={`Photo by @${post.author.username}`}
                     loading="lazy"
-                    onClick={() => setLightboxOpen(true)}
                     onError={() => setImageBroken(true)}
-                    className="w-full max-h-[460px] object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
+                    className="w-full h-auto max-h-[600px] object-cover"
                   />
+                  {showHeartBurst && (
+                    <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                      <Heart className="w-20 h-20 text-white fill-white drop-shadow-xl animate-heart-pop" />
+                    </div>
+                  )}
                   <button
                     type="button"
-                    onClick={() => setLightboxOpen(true)}
-                    className="absolute bottom-2.5 right-2.5 p-1.5 rounded-lg bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setLightboxOpen(true);
+                    }}
+                    className="absolute bottom-2.5 right-2.5 min-w-[36px] min-h-[36px] flex items-center justify-center rounded-lg bg-slate-900/60 text-white opacity-80 sm:opacity-0 group-hover:opacity-100 transition-opacity"
                     aria-label="Expand image"
                   >
                     <Maximize2 className="w-4 h-4" />
@@ -417,20 +486,21 @@ export function PostCard({
         )}
 
         {/* Action Bar */}
-        <div className="px-4 sm:px-5 py-2.5 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1 sm:gap-2">
+        <div className="px-3 sm:px-4 py-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={handleToggleLike}
               disabled={liking}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium transition-all ${
+              aria-label={post.liked_by_me ? 'Unlike post' : 'Like post'}
+              className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-sm font-medium transition-all active:scale-95 ${
                 post.liked_by_me
-                  ? 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/50'
+                  ? 'text-rose-600 dark:text-rose-400'
                   : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-rose-600 dark:hover:text-rose-400'
               }`}
             >
               <Heart
-                className={`w-4 h-4 transition-transform ${
+                className={`w-5 h-5 transition-transform ${
                   post.liked_by_me ? 'fill-current scale-110' : ''
                 }`}
               />
@@ -440,26 +510,53 @@ export function PostCard({
             <button
               type="button"
               onClick={() => setShowComments((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium transition-colors ${
+              aria-label="Comments"
+              className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center gap-1.5 px-2.5 rounded-xl text-sm font-medium transition-colors active:scale-95 ${
                 showComments
-                  ? 'text-indigo-600 dark:text-indigo-400 bg-indigo-50 dark:bg-indigo-950/50'
-                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400'
+                  ? 'text-[#1F7A7A] dark:text-teal-300'
+                  : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#1F7A7A]'
               }`}
             >
-              <MessageCircle className="w-4 h-4" />
+              <MessageCircle className="w-5 h-5" />
               <span>{post.comments_count}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleShare}
+              aria-label="Share post"
+              className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#1F7A7A] transition-colors active:scale-95"
+            >
+              <Share2 className="w-5 h-5" />
             </button>
           </div>
 
           <button
             type="button"
-            onClick={handleShare}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-indigo-600 dark:hover:text-indigo-400 transition-colors"
+            onClick={handleToggleSave}
+            disabled={savingBookmark}
+            aria-label={post.saved_by_me ? 'Remove saved post' : 'Save post'}
+            className={`min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-xl transition-all active:scale-95 ${
+              post.saved_by_me
+                ? 'text-[#1F7A7A] dark:text-teal-300'
+                : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 hover:text-[#1F7A7A]'
+            }`}
           >
-            <Share2 className="w-4 h-4" />
-            <span className="hidden sm:inline">Share</span>
+            <Bookmark className={`w-5 h-5 ${post.saved_by_me ? 'fill-current' : ''}`} />
           </button>
         </div>
+
+        {post.comments_count > 0 && !showComments && (
+          <div className="px-4 sm:px-5 pb-3 -mt-1">
+            <button
+              type="button"
+              onClick={() => setShowComments(true)}
+              className="text-xs font-medium text-slate-500 dark:text-slate-400 hover:text-[#1F7A7A]"
+            >
+              View all {post.comments_count} comment{post.comments_count === 1 ? '' : 's'}
+            </button>
+          </div>
+        )}
 
         {/* Comments Section */}
         {showComments && (

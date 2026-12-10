@@ -4,7 +4,7 @@ import { ArrowLeft, Check, UserPlus, X } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
-import { LoadingSpinner } from '../components/LoadingSpinner';
+import { ListSkeleton } from '../components/LoadingSpinner';
 import { useSocket } from '../contexts/SocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
@@ -97,7 +97,7 @@ export function FollowRequestsPage() {
         </div>
 
         {loading ? (
-          <LoadingSpinner label="Loading follow requests..." />
+          <ListSkeleton rows={4} />
         ) : requests.length === 0 ? (
           <EmptyState
             title="No follow requests"
@@ -139,7 +139,7 @@ export function FollowRequestsPage() {
                       className="inline-flex items-center gap-1 px-3 py-2 rounded-xl text-xs font-semibold bg-[#1F7A7A] hover:bg-[#196565] text-white disabled:opacity-50"
                     >
                       <Check className="w-3.5 h-3.5" />
-                      Accept
+                      Approve
                     </button>
                     <button
                       type="button"

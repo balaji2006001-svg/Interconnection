@@ -8,12 +8,15 @@ import {
   ArrowRight,
   Sun,
   Moon,
+  Download,
 } from 'lucide-react';
 import { Logo } from '../components/Logo';
 import { useTheme } from '../contexts/ThemeContext';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 
 export function WelcomePage() {
   const { theme, toggleTheme } = useTheme();
+  const { canInstall, isIosSafari, promptInstall } = usePwaInstall();
 
   return (
     <div className="min-h-screen bg-gradient-to-b from-slate-50 via-white to-indigo-50/40 dark:from-slate-950 dark:via-slate-950 dark:to-indigo-950/20">
@@ -74,18 +77,34 @@ export function WelcomePage() {
             <div className="flex flex-wrap items-center gap-3 pt-1">
               <Link
                 to="/register"
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl text-sm sm:text-base font-semibold bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-lg shadow-indigo-500/25 hover:opacity-95 transition-all"
+                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl text-sm sm:text-base font-semibold bg-[#1F7A7A] hover:bg-[#196666] text-white shadow-lg shadow-teal-900/20 transition-all"
               >
                 Create Account
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <Link
                 to="/login"
-                className="inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl text-sm sm:text-base font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 hover:border-indigo-300 dark:hover:border-indigo-700 transition-all"
+                className="min-h-[44px] inline-flex items-center gap-2 px-6 py-3.5 rounded-2xl text-sm sm:text-base font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-800 dark:text-slate-100 hover:border-[#1F7A7A]/50 transition-all"
               >
                 Sign In
               </Link>
+              {canInstall && (
+                <button
+                  type="button"
+                  onClick={() => void promptInstall()}
+                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-3.5 rounded-2xl text-sm sm:text-base font-semibold bg-teal-50 dark:bg-teal-950/60 border border-teal-200 dark:border-teal-800 text-[#1F7A7A] dark:text-teal-300 hover:bg-teal-100 transition-all"
+                >
+                  <Download className="w-4 h-4" />
+                  Install Meshly
+                </button>
+              )}
             </div>
+            {isIosSafari && (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                iPhone &amp; iPad: tap <strong>Share</strong> in Safari, then choose{' '}
+                <strong>Add to Home Screen</strong> to install Meshly.
+              </p>
+            )}
 
             {/* Feature Grid */}
             <div className="grid sm:grid-cols-3 gap-4 pt-4">

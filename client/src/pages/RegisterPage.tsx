@@ -175,7 +175,7 @@ export function RegisterPage() {
               <div className="mb-6">
                 <h1 className="text-2xl font-bold">Create your account</h1>
                 <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-                  Join the local Meshly community
+                  Join Meshly
                 </p>
               </div>
 
@@ -284,7 +284,19 @@ export function RegisterPage() {
                 </button>
               </form>
 
-              <p className="text-center text-sm text-slate-500 dark:text-slate-400 mt-6">
+              <p className="text-center text-xs text-slate-500 dark:text-slate-400 mt-4 leading-relaxed">
+                By creating an account, you agree to our{' '}
+                <Link to="/terms" className="font-semibold text-[#1F7A7A] dark:text-teal-400 hover:underline">
+                  Terms of Service
+                </Link>{' '}
+                and{' '}
+                <Link to="/privacy" className="font-semibold text-[#1F7A7A] dark:text-teal-400 hover:underline">
+                  Privacy Policy
+                </Link>
+                .
+              </p>
+
+              <p className="text-center text-sm text-slate-500 dark:text-slate-400 mt-4">
                 Already have an account?{' '}
                 <Link to="/login" className="font-semibold text-[#1F7A7A] dark:text-teal-400 hover:underline">
                   Log in

@@ -27,6 +27,7 @@ export interface PostDTO {
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
+  saved_by_me: boolean;
 }
 
 interface PostRow {
@@ -42,6 +43,7 @@ interface PostRow {
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
+  saved_by_me: boolean;
 }
 
 interface CommentRow {
@@ -72,6 +74,7 @@ function mapPostRow(row: PostRow): PostDTO {
     likes_count: Number(row.likes_count),
     comments_count: Number(row.comments_count),
     liked_by_me: Boolean(row.liked_by_me),
+    saved_by_me: Boolean(row.saved_by_me),
   };
 }
 
@@ -106,7 +109,10 @@ const POST_SELECT_CLAUSE = `
     (SELECT COUNT(*)::int FROM comments c WHERE c.post_id = p.id) AS comments_count,
     EXISTS (
       SELECT 1 FROM likes l2 WHERE l2.post_id = p.id AND l2.user_id = $1
-    ) AS liked_by_me
+    ) AS liked_by_me,
+    EXISTS (
+      SELECT 1 FROM saved_posts sp WHERE sp.post_id = p.id AND sp.user_id = $1
+    ) AS saved_by_me
   FROM posts p
   JOIN users u ON u.id = p.user_id
 `;
@@ -141,10 +147,88 @@ export async function listPosts(options: {
     return rows.map(mapPostRow);
   }
 
+  // Home feed: viewer's posts + accepted followings; if following nobody, also show recent public posts
+  const hasFollowingRow = await queryOne<{ has_following: boolean }>(
+    `SELECT EXISTS (
+       SELECT 1 FROM follows WHERE follower_id = $1 AND status = 'accepted'
+     ) AS has_following`,
+    [options.viewerId]
+  );
+
+  const hasFollowing = Boolean(hasFollowingRow?.has_following);
+
+  const rows = await queryAll<PostRow>(
+    hasFollowing
+      ? `${POST_SELECT_CLAUSE}
+         WHERE (
+           p.user_id = $1
+           OR EXISTS (
+             SELECT 1 FROM follows f
+             WHERE f.follower_id = $1
+               AND f.following_id = p.user_id
+               AND f.status = 'accepted'
+           )
+         )
+           AND NOT EXISTS (
+             SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
+                OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
+           )
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT $2 OFFSET $3`
+      : `${POST_SELECT_CLAUSE}
+         WHERE (
+           p.user_id = $1
+           OR u.is_private = FALSE
+         )
+           AND NOT EXISTS (
+             SELECT 1 FROM user_blocks b
+             WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
+                OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
+           )
+         ORDER BY p.created_at DESC, p.id DESC
+         LIMIT $2 OFFSET $3`,
+    [options.viewerId, limit, offset]
+  );
+  return rows.map(mapPostRow);
+}
+
+export async function listExplorePosts(
+  viewerId: number,
+  limit = 24,
+  offset = 0
+): Promise<PostDTO[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 60);
+  const safeOffset = Math.max(offset, 0);
   const rows = await queryAll<PostRow>(
     `${POST_SELECT_CLAUSE}
+     WHERE u.is_private = FALSE
+       AND p.user_id != $1
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
+            OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
+       )
+     ORDER BY p.created_at DESC, p.id DESC
+     LIMIT $2 OFFSET $3`,
+    [viewerId, safeLimit, safeOffset]
+  );
+  return rows.map(mapPostRow);
+}
+
+export async function listSavedPosts(
+  viewerId: number,
+  limit = 30,
+  offset = 0
+): Promise<PostDTO[]> {
+  const safeLimit = Math.min(Math.max(limit, 1), 60);
+  const safeOffset = Math.max(offset, 0);
+  const rows = await queryAll<PostRow>(
+    `${POST_SELECT_CLAUSE}
+     JOIN saved_posts sp2 ON sp2.post_id = p.id AND sp2.user_id = $1
      WHERE (
        p.user_id = $1
+       OR u.is_private = FALSE
        OR EXISTS (
          SELECT 1 FROM follows f
          WHERE f.follower_id = $1
@@ -157,9 +241,9 @@ export async function listPosts(options: {
          WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
             OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
        )
-     ORDER BY p.created_at DESC, p.id DESC
+     ORDER BY sp2.created_at DESC, p.id DESC
      LIMIT $2 OFFSET $3`,
-    [options.viewerId, limit, offset]
+    [viewerId, safeLimit, safeOffset]
   );
   return rows.map(mapPostRow);
 }

@@ -41,6 +41,7 @@ export function Avatar({ name, src, size = 'md', isOnline, className = '' }: Ava
         <img
           src={assetUrl(src)}
           alt={name}
+          loading="lazy"
           onError={() => setImgFailed(true)}
           className={`${SIZE_CLASSES[size]} rounded-full object-cover ring-2 ring-slate-200/80 dark:ring-slate-800 bg-slate-200 dark:bg-slate-800`}
         />

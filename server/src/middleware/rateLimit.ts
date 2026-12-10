@@ -49,3 +49,13 @@ export const searchRateLimiter = rateLimit({
     error: 'Too many searches. Please wait a few seconds before searching again.',
   },
 });
+
+export const dmRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'You are sending messages too quickly. Please wait a moment.',
+  },
+});

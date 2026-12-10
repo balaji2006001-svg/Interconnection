@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import {
+  Bookmark,
   Camera,
   Edit3,
+  Grid3X3,
+  MessageCircle,
   UserPlus,
   UserCheck,
   Clock,
@@ -10,17 +13,20 @@ import {
   Ban,
   Calendar,
   Save,
+  Search,
   X,
 } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
-import { PostCard } from '../components/PostCard';
 import { EmptyState } from '../components/EmptyState';
-import { LoadingSpinner } from '../components/LoadingSpinner';
+import { ListSkeleton, ProfileSkeleton } from '../components/LoadingSpinner';
+import { thumbnailUrl } from '../config/env';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
+import { readCache, writeCache } from '../utils/cache';
+import { compressImageFile } from '../utils/imageCompression';
 import { FollowStatus, Post, SearchUserResult, UserCard } from '../types';
 import { formatFullDate, formatRelativeTime } from '../utils/format';
 
@@ -33,20 +39,31 @@ export function ProfilePage() {
 
   const targetUserId = id ? Number(id) : currentUser?.id;
   const isOwnProfile = Boolean(currentUser && targetUserId === currentUser.id);
+  const profileCacheKey = `profile_${currentUser?.id ?? 'guest'}_${targetUserId ?? 'none'}`;
+  const cachedProfile = readCache<{ user: UserCard; posts: Post[] }>(profileCacheKey);
 
-  const [profile, setProfile] = useState<UserCard | null>(null);
-  const [posts, setPosts] = useState<Post[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [profile, setProfile] = useState<UserCard | null>(cachedProfile?.user ?? null);
+  const [posts, setPosts] = useState<Post[]>(cachedProfile?.posts ?? []);
+  const [savedPosts, setSavedPosts] = useState<Post[]>([]);
+  const [activeTab, setActiveTab] = useState<'posts' | 'saved'>('posts');
+  const [loadingSaved, setLoadingSaved] = useState(false);
+  const [loading, setLoading] = useState(!cachedProfile);
   const [confirmBlock, setConfirmBlock] = useState(false);
   const [blocking, setBlocking] = useState(false);
 
   // Followers / Following modal
   const [listModalMode, setListModalMode] = useState<'followers' | 'following' | null>(null);
   const [listUsers, setListUsers] = useState<SearchUserResult[]>([]);
+  const [listQuery, setListQuery] = useState('');
+  const [listHasMore, setListHasMore] = useState(false);
   const [loadingList, setLoadingList] = useState(false);
+  const [loadingMoreList, setLoadingMoreList] = useState(false);
+  const [listBusyIds, setListBusyIds] = useState<Set<number>>(new Set());
 
   // Edit profile state
   const [editing, setEditing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
   const [editName, setEditName] = useState('');
   const [editBio, setEditBio] = useState('');
   const [avatarFile, setAvatarFile] = useState<File | null>(null);
@@ -57,22 +74,39 @@ export function ProfilePage() {
   useEffect(() => {
     if (!targetUserId) return;
 
-    setLoading(true);
+    const cached = readCache<{ user: UserCard; posts: Post[] }>(profileCacheKey);
+    if (cached) {
+      setProfile(cached.user);
+      setPosts(cached.posts);
+      setEditName(cached.user.full_name);
+      setEditBio(cached.user.bio || '');
+      setLoading(false);
+    } else {
+      setLoading(true);
+    }
     setEditing(false);
+    setActiveTab('posts');
+    setLoadError(null);
     api
       .getUserProfile(targetUserId)
       .then((res) => {
+        writeCache(profileCacheKey, { user: res.user, posts: res.posts });
         setProfile(res.user);
         setPosts(res.posts);
         setEditName(res.user.full_name);
         setEditBio(res.user.bio || '');
+        setLoadError(null);
       })
       .catch((err) => {
-        showToast(err instanceof Error ? err.message : 'Failed to load profile.', 'error');
-        setProfile(null);
+        if (!cached) {
+          const msg = err instanceof Error ? err.message : 'Failed to load profile.';
+          setLoadError(msg);
+          showToast(msg, 'error');
+          setProfile(null);
+        }
       })
       .finally(() => setLoading(false));
-  }, [targetUserId, showToast]);
+  }, [targetUserId, profileCacheKey, reloadTick, showToast]);
 
   // Keep post counts/likes synced live on profile too
   useEffect(() => {
@@ -157,19 +191,20 @@ export function ProfilePage() {
     };
   }, [targetUserId, editing, socket]);
 
-  const handleAvatarChange = (file: File | undefined) => {
+  const handleAvatarChange = async (file: File | undefined) => {
     if (!file) return;
     if (!['image/jpeg', 'image/jpg', 'image/png', 'image/webp'].includes(file.type.toLowerCase())) {
       showToast('Only JPG, PNG, and WEBP images are allowed.', 'error');
       return;
     }
-    if (file.size > 5 * 1024 * 1024) {
+    const compressed = await compressImageFile(file, 800, 0.85);
+    if (compressed.size > 5 * 1024 * 1024) {
       showToast('Profile image must be 5 MB or less.', 'error');
       return;
     }
     if (avatarPreview) URL.revokeObjectURL(avatarPreview);
-    setAvatarFile(file);
-    setAvatarPreview(URL.createObjectURL(file));
+    setAvatarFile(compressed);
+    setAvatarPreview(URL.createObjectURL(compressed));
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -264,27 +299,91 @@ export function ProfilePage() {
     }
   };
 
+  const fetchListPage = useCallback(
+    async (
+      mode: 'followers' | 'following',
+      userId: number,
+      q: string,
+      offset: number,
+      append: boolean
+    ) => {
+      if (append) setLoadingMoreList(true);
+      else setLoadingList(true);
+      try {
+        const params = { q: q.trim() || undefined, limit: 25, offset };
+        const res =
+          mode === 'followers'
+            ? await api.getFollowers(userId, params)
+            : await api.getFollowing(userId, params);
+        setListUsers((prev) => (append ? [...prev, ...res.users] : res.users));
+        setListHasMore(Boolean(res.hasMore));
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : 'Could not load list.', 'error');
+        if (!append) setListModalMode(null);
+      } finally {
+        setLoadingList(false);
+        setLoadingMoreList(false);
+      }
+    },
+    [showToast]
+  );
+
   const openListModal = useCallback(
     async (mode: 'followers' | 'following') => {
       if (!profile) return;
       if (!isOwnProfile && profile.can_view === false) return;
       setListModalMode(mode);
-      setLoadingList(true);
-      try {
-        const res =
-          mode === 'followers'
-            ? await api.getFollowers(profile.id)
-            : await api.getFollowing(profile.id);
-        setListUsers(res.users);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : 'Could not load list.', 'error');
-        setListModalMode(null);
-      } finally {
-        setLoadingList(false);
-      }
+      setListQuery('');
+      setListUsers([]);
+      await fetchListPage(mode, profile.id, '', 0, false);
     },
-    [profile, isOwnProfile, showToast]
+    [profile, isOwnProfile, fetchListPage]
   );
+
+  useEffect(() => {
+    if (!listModalMode || !profile) return;
+    const timer = window.setTimeout(() => {
+      void fetchListPage(listModalMode, profile.id, listQuery, 0, false);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [listQuery, listModalMode, profile?.id, fetchListPage]);
+
+  const handleListFollowToggle = async (person: SearchUserResult) => {
+    setListBusyIds((prev) => new Set(prev).add(person.id));
+    try {
+      const res =
+        person.follow_status === 'none'
+          ? await api.followUser(person.id)
+          : await api.unfollowUser(person.id);
+      const nextStatus: FollowStatus = res.follow_status;
+      setListUsers((prev) =>
+        prev.map((u) => (u.id === person.id ? { ...u, follow_status: nextStatus } : u))
+      );
+      if (isOwnProfile) {
+        setProfile((prev) => {
+          if (!prev) return prev;
+          const delta =
+            person.follow_status === 'accepted' && nextStatus !== 'accepted'
+              ? -1
+              : person.follow_status !== 'accepted' && nextStatus === 'accepted'
+                ? 1
+                : 0;
+          return {
+            ...prev,
+            following_count: Math.max(0, (prev.following_count ?? 0) + delta),
+          };
+        });
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Action failed.', 'error');
+    } finally {
+      setListBusyIds((prev) => {
+        const next = new Set(prev);
+        next.delete(person.id);
+        return next;
+      });
+    }
+  };
 
   const handleRemoveFollower = async (followerId: number, username: string) => {
     try {
@@ -317,7 +416,21 @@ export function ProfilePage() {
   return (
     <AppLayout>
       {loading ? (
-        <LoadingSpinner label="Loading profile..." />
+        <ProfileSkeleton />
+      ) : loadError ? (
+        <EmptyState
+          title="Could not load profile"
+          description={loadError}
+          action={
+            <button
+              type="button"
+              onClick={() => setReloadTick((t) => t + 1)}
+              className="min-h-[44px] px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196666] text-white"
+            >
+              Retry
+            </button>
+          }
+        />
       ) : !profile ? (
         <EmptyState
           title="User not found"
@@ -356,35 +469,48 @@ export function ProfilePage() {
                     {(() => {
                       const status: FollowStatus =
                         profile.follow_status ?? (profile.is_following ? 'accepted' : 'none');
+                      const canMsg =
+                        status === 'accepted' || profile.follows_viewer === 'accepted';
                       return (
-                        <button
-                          type="button"
-                          onClick={handleToggleFollow}
-                          className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-all ${
-                            status === 'accepted'
-                              ? 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
-                              : status === 'pending'
-                                ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100'
-                                : 'bg-[#1F7A7A] hover:bg-[#196565] text-white shadow-sm'
-                          }`}
-                        >
-                          {status === 'accepted' ? (
-                            <>
-                              <UserCheck className="w-4 h-4" />
-                              Following
-                            </>
-                          ) : status === 'pending' ? (
-                            <>
-                              <Clock className="w-4 h-4" />
-                              Requested
-                            </>
-                          ) : (
-                            <>
-                              <UserPlus className="w-4 h-4" />
-                              Follow
-                            </>
+                        <>
+                          <button
+                            type="button"
+                            onClick={handleToggleFollow}
+                            className={`min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-sm font-semibold transition-all active:scale-95 ${
+                              status === 'accepted'
+                                ? 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700'
+                                : status === 'pending'
+                                  ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 hover:bg-amber-100'
+                                  : 'bg-[#1F7A7A] hover:bg-[#196565] text-white shadow-sm'
+                            }`}
+                          >
+                            {status === 'accepted' ? (
+                              <>
+                                <UserCheck className="w-4 h-4" />
+                                Following
+                              </>
+                            ) : status === 'pending' ? (
+                              <>
+                                <Clock className="w-4 h-4" />
+                                Requested
+                              </>
+                            ) : (
+                              <>
+                                <UserPlus className="w-4 h-4" />
+                                Follow
+                              </>
+                            )}
+                          </button>
+                          {canMsg && (
+                            <Link
+                              to={`/messages/${profile.id}`}
+                              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                            >
+                              <MessageCircle className="w-4 h-4" />
+                              Message
+                            </Link>
                           )}
-                        </button>
+                        </>
                       );
                     })()}
                     <button
@@ -432,13 +558,13 @@ export function ProfilePage() {
                       ref={avatarInputRef}
                       type="file"
                       accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                      onChange={(e) => handleAvatarChange(e.target.files?.[0])}
+                      onChange={(e) => void handleAvatarChange(e.target.files?.[0])}
                       className="hidden"
                     />
                     <button
                       type="button"
                       onClick={() => avatarInputRef.current?.click()}
-                      className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-950"
+                      className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#1F7A7A]/10 text-[#1F7A7A] dark:text-teal-300 hover:bg-[#1F7A7A]/20"
                     >
                       <Camera className="w-4 h-4" />
                       Change Profile Picture
@@ -455,7 +581,7 @@ export function ProfilePage() {
                       onChange={(e) => setEditName(e.target.value)}
                       required
                       maxLength={60}
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1F7A7A]"
                     />
                   </div>
 
@@ -468,8 +594,8 @@ export function ProfilePage() {
                       onChange={(e) => setEditBio(e.target.value)}
                       rows={3}
                       maxLength={300}
-                      placeholder="Tell the local community about yourself..."
-                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500"
+                      placeholder="Tell people a little about yourself..."
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#1F7A7A]"
                     />
                   </div>
 
@@ -477,7 +603,7 @@ export function ProfilePage() {
                     <button
                       type="submit"
                       disabled={saving}
-                      className="inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:opacity-95 disabled:opacity-60"
+                      className="min-h-[44px] inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196565] text-white disabled:opacity-60"
                     >
                       <Save className="w-4 h-4" />
                       {saving ? 'Saving...' : 'Save Changes'}
@@ -564,29 +690,112 @@ export function ProfilePage() {
             </div>
           ) : (
             <div className="space-y-4">
-              <h2 className="text-base font-bold px-1">Posts by {profile.full_name}</h2>
-              {posts.length === 0 ? (
+              {/* Posts / Saved Tabs */}
+              <div className="flex items-center border-b border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('posts')}
+                  className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 text-xs font-semibold border-b-2 transition-colors ${
+                    activeTab === 'posts'
+                      ? 'border-[#1F7A7A] text-[#1F7A7A] dark:text-teal-300'
+                      : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                  }`}
+                >
+                  <Grid3X3 className="w-4 h-4" />
+                  Posts
+                </button>
+                {isOwnProfile && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('saved');
+                      setLoadingSaved(true);
+                      api
+                        .getSavedPosts({ limit: 30, offset: 0 })
+                        .then((res) => setSavedPosts(res.posts))
+                        .catch(() => setSavedPosts([]))
+                        .finally(() => setLoadingSaved(false));
+                    }}
+                    className={`flex-1 min-h-[44px] inline-flex items-center justify-center gap-2 text-xs font-semibold border-b-2 transition-colors ${
+                      activeTab === 'saved'
+                        ? 'border-[#1F7A7A] text-[#1F7A7A] dark:text-teal-300'
+                        : 'border-transparent text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'
+                    }`}
+                  >
+                    <Bookmark className="w-4 h-4" />
+                    Saved
+                  </button>
+                )}
+              </div>
+
+              {activeTab === 'saved' && isOwnProfile ? (
+                loadingSaved ? (
+                  <ListSkeleton rows={3} />
+                ) : savedPosts.length === 0 ? (
+                  <EmptyState
+                    title="No saved posts yet"
+                    description="Tap the bookmark icon on any post to save it here."
+                  />
+                ) : (
+                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                    {savedPosts.map((post) => (
+                      <Link
+                        key={post.id}
+                        to={`/posts/${post.id}`}
+                        className="aspect-square rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800 group"
+                      >
+                        {post.image_path ? (
+                          <img
+                            src={thumbnailUrl(post.image_path, 480)}
+                            alt={post.content || `Saved post by @${post.author.username}`}
+                            loading="lazy"
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                          />
+                        ) : (
+                          <div className="w-full h-full p-2.5 flex items-center justify-center text-center bg-white dark:bg-slate-900">
+                            <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-4">
+                              {post.content}
+                            </p>
+                          </div>
+                        )}
+                      </Link>
+                    ))}
+                  </div>
+                )
+              ) : posts.length === 0 ? (
                 <EmptyState
                   title="No posts yet"
                   description={
                     isOwnProfile
-                      ? "You haven't published any posts yet. Share something on the Home Feed!"
+                      ? "You haven't published any posts yet. Share something on the Home feed!"
                       : `@${profile.username} hasn't shared any posts yet.`
                   }
                 />
               ) : (
-                posts.map((post) => (
-                  <PostCard
-                    key={post.id}
-                    post={post}
-                    onPostUpdated={(updated) =>
-                      setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)))
-                    }
-                    onPostDeleted={(postId) =>
-                      setPosts((prev) => prev.filter((p) => p.id !== postId))
-                    }
-                  />
-                ))
+                <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                  {posts.map((post) => (
+                    <Link
+                      key={post.id}
+                      to={`/posts/${post.id}`}
+                      className="aspect-square rounded-xl overflow-hidden bg-slate-200 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800 group"
+                    >
+                      {post.image_path ? (
+                        <img
+                          src={thumbnailUrl(post.image_path, 480)}
+                          alt={post.content || `Post by @${post.author.username}`}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-200"
+                        />
+                      ) : (
+                        <div className="w-full h-full p-2.5 flex items-center justify-center text-center bg-white dark:bg-slate-900">
+                          <p className="text-[11px] text-slate-600 dark:text-slate-300 line-clamp-4">
+                            {post.content}
+                          </p>
+                        </div>
+                      )}
+                    </Link>
+                  ))}
+                </div>
               )}
             </div>
           )}
@@ -601,53 +810,111 @@ export function ProfilePage() {
                 className="w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl shadow-xl overflow-hidden"
                 onClick={(e) => e.stopPropagation()}
               >
-                <div className="px-5 py-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
-                  <h3 className="text-base font-bold capitalize">{listModalMode}</h3>
-                  <button
-                    type="button"
-                    onClick={() => setListModalMode(null)}
-                    className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
-                    aria-label="Close"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                <div className="px-5 py-3.5 border-b border-slate-100 dark:border-slate-800 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-bold capitalize">{listModalMode}</h3>
+                    <button
+                      type="button"
+                      onClick={() => setListModalMode(null)}
+                      className="p-1.5 rounded-xl text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                      aria-label="Close"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      value={listQuery}
+                      onChange={(e) => setListQuery(e.target.value)}
+                      placeholder={`Search ${listModalMode}...`}
+                      className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 pl-8 pr-3 py-1.5 text-xs focus:outline-none focus:ring-2 focus:ring-[#1F7A7A]"
+                    />
+                  </div>
                 </div>
 
                 <div className="max-h-96 overflow-y-auto p-3 space-y-2">
                   {loadingList ? (
-                    <LoadingSpinner label={`Loading ${listModalMode}...`} />
+                    <ListSkeleton rows={4} />
                   ) : listUsers.length === 0 ? (
                     <p className="text-center text-xs text-slate-500 py-8">
-                      No {listModalMode} yet.
+                      {listQuery.trim() ? `No matches for "${listQuery.trim()}".` : `No ${listModalMode} yet.`}
                     </p>
                   ) : (
-                    listUsers.map((person) => (
-                      <div
-                        key={person.id}
-                        className="flex items-center justify-between gap-3 p-2.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60"
-                      >
-                        <Link
-                          to={`/users/${person.id}`}
-                          onClick={() => setListModalMode(null)}
-                          className="flex items-center gap-3 min-w-0 flex-1"
-                        >
-                          <Avatar name={person.full_name} src={person.profile_image} size="sm" />
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold truncate">{person.full_name}</p>
-                            <p className="text-xs text-slate-500 truncate">@{person.username}</p>
-                          </div>
-                        </Link>
-                        {isOwnProfile && listModalMode === 'followers' && (
-                          <button
-                            type="button"
-                            onClick={() => handleRemoveFollower(person.id, person.username)}
-                            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-rose-50 hover:text-rose-600"
+                    <>
+                      {listUsers.map((person) => {
+                        const rowBusy = listBusyIds.has(person.id);
+                        return (
+                          <div
+                            key={person.id}
+                            className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl hover:bg-slate-50 dark:hover:bg-slate-800/60"
                           >
-                            Remove
-                          </button>
-                        )}
-                      </div>
-                    ))
+                            <Link
+                              to={`/users/${person.id}`}
+                              onClick={() => setListModalMode(null)}
+                              className="flex items-center gap-3 min-w-0 flex-1"
+                            >
+                              <Avatar name={person.full_name} src={person.profile_image} size="sm" />
+                              <div className="min-w-0">
+                                <p className="text-sm font-semibold truncate">{person.full_name}</p>
+                                <p className="text-xs text-slate-500 truncate">@{person.username}</p>
+                              </div>
+                            </Link>
+
+                            <div className="flex items-center gap-1.5 shrink-0">
+                              {person.id !== currentUser?.id && (
+                                <button
+                                  type="button"
+                                  disabled={rowBusy}
+                                  onClick={() => handleListFollowToggle(person)}
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-colors disabled:opacity-50 ${
+                                    person.follow_status === 'accepted'
+                                      ? 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200'
+                                      : person.follow_status === 'pending'
+                                        ? 'bg-amber-50 dark:bg-amber-950/50 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800'
+                                        : 'bg-[#1F7A7A] text-white'
+                                  }`}
+                                >
+                                  {person.follow_status === 'accepted'
+                                    ? 'Following'
+                                    : person.follow_status === 'pending'
+                                      ? 'Requested'
+                                      : 'Follow'}
+                                </button>
+                              )}
+                              {isOwnProfile && listModalMode === 'followers' && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveFollower(person.id, person.username)}
+                                  className="px-2.5 py-1.5 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-rose-50 hover:text-rose-600"
+                                >
+                                  Remove
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                      {listHasMore && profile && (
+                        <button
+                          type="button"
+                          disabled={loadingMoreList}
+                          onClick={() =>
+                            fetchListPage(
+                              listModalMode,
+                              profile.id,
+                              listQuery,
+                              listUsers.length,
+                              true
+                            )
+                          }
+                          className="w-full py-2 rounded-xl text-xs font-semibold text-[#1F7A7A] dark:text-teal-300 hover:bg-slate-50 dark:hover:bg-slate-800"
+                        >
+                          {loadingMoreList ? 'Loading...' : 'Load more'}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>

@@ -3,6 +3,7 @@ import path from 'path';
 import http from 'http';
 import express from 'express';
 import cookieParser from 'cookie-parser';
+import compression from 'compression';
 import cors from 'cors';
 import helmet from 'helmet';
 import {
@@ -20,8 +21,7 @@ import {
   isOriginAllowed,
   validateDatabaseUrl,
 } from './config/env';
-import { getLocalIPv4Addresses } from './config/network';
-import { cleanupExpiredSessions, initializeDatabase } from './database/db';
+import { cleanupExpiredSessions, initializeDatabase, pool } from './database/db';
 import { initializeSocketIO } from './socket/socketManager';
 import { errorHandler } from './middleware/errorHandler';
 import authRoutes from './routes/authRoutes';
@@ -30,6 +30,7 @@ import commentsRoutes from './routes/commentsRoutes';
 import usersRoutes from './routes/usersRoutes';
 import notificationsRoutes from './routes/notificationsRoutes';
 import channelsRoutes from './routes/channelsRoutes';
+import messagesRoutes from './routes/messagesRoutes';
 
 const app = express();
 app.set('trust proxy', 1);
@@ -48,7 +49,7 @@ const corsOptions: cors.CorsOptions = {
 
 app.use(cors(corsOptions));
 
-// Configure Helmet for plain HTTP LAN access and cross-origin frontend image loading
+// Configure Helmet for cross-origin frontend image loading
 app.use(
   helmet({
     contentSecurityPolicy: false,
@@ -58,6 +59,7 @@ app.use(
   })
 );
 
+app.use(compression());
 app.use(cookieParser());
 app.use(express.json({ limit: '1mb' }));
 app.use(express.urlencoded({ extended: true, limit: '1mb' }));
@@ -71,18 +73,18 @@ app.use(
   })
 );
 
-// Public health & local-network discovery endpoint
+// Public health endpoints
 app.get('/api/health', (_req, res) => {
-  res.status(200).json({ status: 'ok', app: 'Meshly', database: 'neon-postgres' });
+  res.status(200).json({ status: 'ok', app: 'Meshly' });
 });
 
-app.get('/api/network-info', (_req, res) => {
-  const addresses = getLocalIPv4Addresses(PORT);
-  res.status(200).json({
-    port: PORT,
-    addresses,
-    primaryUrl: addresses[0]?.url ?? `http://localhost:${PORT}`,
-  });
+app.get('/api/health/db', async (_req, res) => {
+  try {
+    await pool.query('SELECT 1');
+    res.status(200).json({ status: 'ok', app: 'Meshly', database: 'connected' });
+  } catch {
+    res.status(503).json({ status: 'error', app: 'Meshly', database: 'unavailable' });
+  }
 });
 
 // Core REST API routes
@@ -92,10 +94,12 @@ app.use('/api/comments', commentsRoutes);
 app.use('/api/users', usersRoutes);
 app.use('/api/notifications', notificationsRoutes);
 app.use('/api/channels', channelsRoutes);
+app.use('/api/messages', messagesRoutes);
 
-// API 404 handler
-app.use('/api', (_req, res) => {
-  res.status(404).json({ error: 'API endpoint not found.' });
+// API 404 handler (logs method and path for diagnosing client/server route mismatches)
+app.use('/api', (req, res) => {
+  console.warn(`[API 404] ${req.method} ${req.originalUrl}`);
+  res.status(404).json({ error: 'The requested action is not available.', code: 'NOT_FOUND' });
 });
 
 // Serve built React frontend in production / same-origin LAN mode
@@ -123,7 +127,6 @@ async function bootstrap(): Promise<void> {
   await initializeDatabase();
 
   httpServer.listen(PORT, HOST, () => {
-    const addresses = getLocalIPv4Addresses(PORT);
     const missingEnv = getMissingEmailEnvVars();
     const dbSummary = validateDatabaseUrl('DATABASE_URL', DATABASE_URL);
     console.log('\n====================================================');
@@ -144,15 +147,7 @@ async function bootstrap(): Promise<void> {
     if (missingEnv.length > 0) {
       console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);
     }
-    console.log(`  Local machine : http://localhost:${PORT}`);
-    if (addresses.length > 0) {
-      console.log('  LAN / Hotspot addresses for mobile devices:');
-      for (const addr of addresses) {
-        console.log(`    • ${addr.url}  (${addr.interfaceName})`);
-      }
-    } else {
-      console.log('  No external IPv4 network interface detected.');
-    }
+    console.log(`  Listening on  : http://localhost:${PORT}`);
     console.log('====================================================\n');
   });
 }

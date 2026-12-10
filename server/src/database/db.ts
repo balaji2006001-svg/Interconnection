@@ -203,6 +203,28 @@ export async function initializeDatabase(): Promise<void> {
       END $$;
     `);
 
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_users_username_pattern ON users (LOWER(username) text_pattern_ops)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_users_fullname_pattern ON users (LOWER(full_name) text_pattern_ops)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_posts_user_created ON posts(user_id, created_at DESC, id DESC)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_posts_created_at ON posts(created_at DESC, id DESC)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_saved_posts_user ON saved_posts(user_id, created_at DESC)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_dm_pair_created ON direct_messages(LEAST(sender_id, recipient_id), GREATEST(sender_id, recipient_id), created_at DESC, id DESC)`
+    );
+    await directPool.query(
+      `CREATE INDEX IF NOT EXISTS idx_dm_recipient_unread ON direct_messages(recipient_id, read_at) WHERE read_at IS NULL`
+    );
+
     await directPool.query(`DELETE FROM sessions WHERE expires_at <= NOW()`);
   } finally {
     await directPool.end();

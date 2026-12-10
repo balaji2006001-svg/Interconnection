@@ -6,6 +6,7 @@ import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
+import { compressImageFile } from '../utils/imageCompression';
 
 const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 const MAX_SIZE_BYTES = 5 * 1024 * 1024;
@@ -20,9 +21,10 @@ export function CreatePostPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
 
-  const handleFileChange = (file: File | undefined) => {
+  const handleFileChange = async (file: File | undefined) => {
     setError('');
     if (!file) return;
 
@@ -31,14 +33,15 @@ export function CreatePostPage() {
       return;
     }
 
-    if (file.size > MAX_SIZE_BYTES) {
+    const compressed = await compressImageFile(file);
+    if (compressed.size > MAX_SIZE_BYTES) {
       setError('Image size must be 5 MB or less.');
       return;
     }
 
     if (previewUrl) URL.revokeObjectURL(previewUrl);
-    setImageFile(file);
-    setPreviewUrl(URL.createObjectURL(file));
+    setImageFile(compressed);
+    setPreviewUrl(URL.createObjectURL(compressed));
   };
 
   const clearImage = () => {
@@ -64,14 +67,16 @@ export function CreatePostPage() {
     }
 
     setSubmitting(true);
+    setUploadProgress(imageFile ? 5 : null);
     try {
-      await api.createPost(formData);
-      showToast('Post published to local feed!', 'success');
+      await api.createPost(formData, imageFile ? setUploadProgress : undefined);
+      showToast('Post shared!', 'success');
       navigate('/feed');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to publish post.');
     } finally {
       setSubmitting(false);
+      setUploadProgress(null);
     }
   };
 
@@ -148,15 +153,15 @@ export function CreatePostPage() {
                 ref={fileInputRef}
                 type="file"
                 accept=".jpg,.jpeg,.png,.webp,image/jpeg,image/png,image/webp"
-                onChange={(e) => handleFileChange(e.target.files?.[0])}
+                onChange={(e) => void handleFileChange(e.target.files?.[0])}
                 className="hidden"
               />
               <button
                 type="button"
                 onClick={() => fileInputRef.current?.click()}
-                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
+                className="min-h-[44px] inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-sm font-medium bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700 transition-colors"
               >
-                <ImagePlus className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+                <ImagePlus className="w-4 h-4 text-[#1F7A7A] dark:text-teal-300" />
                 {imageFile ? 'Change Image' : 'Attach Image'}
               </button>
               <span className="ml-2 text-xs text-slate-400 hidden sm:inline">
@@ -168,20 +173,32 @@ export function CreatePostPage() {
               <button
                 type="button"
                 onClick={() => navigate('/feed')}
-                className="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 Cancel
               </button>
               <button
                 type="submit"
                 disabled={submitting || (!content.trim() && !imageFile)}
-                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-r from-blue-600 via-indigo-600 to-violet-600 text-white shadow-md shadow-indigo-500/20 hover:opacity-95 disabled:opacity-50 transition-all"
+                className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196565] text-white shadow-sm disabled:opacity-50 active:scale-95 transition-all"
               >
                 <Send className="w-4 h-4" />
-                {submitting ? 'Publishing...' : 'Publish Post'}
+                {submitting ? 'Sharing...' : 'Share Post'}
               </button>
             </div>
           </div>
+
+          {uploadProgress !== null && (
+            <div className="space-y-1">
+              <div className="h-1.5 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                <div
+                  className="h-full bg-[#1F7A7A] transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 text-right">Uploading {uploadProgress}%</p>
+            </div>
+          )}
         </form>
       </div>
     </AppLayout>

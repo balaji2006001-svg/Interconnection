@@ -21,4 +21,21 @@ export function assetUrl(path: string): string {
   return `${API_BASE_URL}${normalizedPath}`;
 }
 
+/**
+ * Returns a square Cloudinary thumbnail URL when the image is hosted on Cloudinary,
+ * or falls back to assetUrl(path) otherwise.
+ */
+export function thumbnailUrl(path: string, width = 480): string {
+  const resolved = assetUrl(path);
+  const uploadMarker = '/image/upload/';
+  if (
+    resolved.includes('res.cloudinary.com') &&
+    resolved.includes(uploadMarker) &&
+    !resolved.includes('/image/upload/c_')
+  ) {
+    return resolved.replace(uploadMarker, `${uploadMarker}c_fill,w_${width},h_${width},q_auto,f_auto/`);
+  }
+  return resolved;
+}
+
 export const apiUrl = assetUrl;

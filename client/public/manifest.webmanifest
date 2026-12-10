@@ -1,17 +1,18 @@
 {
   "name": "Meshly",
   "short_name": "Meshly",
-  "description": "Bring what matters together. Local Wi-Fi & Hotspot Social Network.",
+  "description": "Bring what matters together.",
   "start_url": "/",
+  "scope": "/",
   "display": "standalone",
-  "background_color": "#2B2B2B",
-  "theme_color": "#2B2B2B",
+  "background_color": "#0F172A",
+  "theme_color": "#1F7A7A",
   "icons": [
     {
       "src": "/icon.svg",
       "sizes": "any",
       "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "purpose": "any"
     },
     {
       "src": "/icon-192.png",

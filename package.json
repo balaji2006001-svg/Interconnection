@@ -12,6 +12,7 @@
     "build": "npm run build:client && npm run build:server",
     "migrate": "npm run migrate --prefix server",
     "test-email": "npm run test-email --prefix server --",
+    "test-privacy": "npm run test-privacy --prefix server",
     "start": "npm run start --prefix server"
   },
   "dependencies": {

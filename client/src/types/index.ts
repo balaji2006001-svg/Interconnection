@@ -85,6 +85,7 @@ export interface Post {
   likes_count: number;
   comments_count: number;
   liked_by_me: boolean;
+  saved_by_me?: boolean;
 }
 
 export interface NotificationItem {
@@ -107,18 +108,6 @@ export interface NotificationItem {
   created_at: string;
   sender: AuthorSummary;
   post_excerpt: string | null;
-}
-
-export interface NetworkAddress {
-  interfaceName: string;
-  address: string;
-  url: string;
-}
-
-export interface NetworkInfo {
-  port: number;
-  addresses: NetworkAddress[];
-  primaryUrl: string;
 }
 
 export type ChannelVisibility = 'public' | 'private';
@@ -178,4 +167,33 @@ export interface MyJoinRequest {
   status: 'pending' | 'approved' | 'rejected' | 'cancelled';
   created_at: string;
   reviewed_at: string | null;
+}
+
+export interface DirectMessage {
+  id: number;
+  sender_id: number;
+  recipient_id: number;
+  content: string;
+  read_at: string | null;
+  created_at: string;
+}
+
+export interface ConversationSummary {
+  peer: {
+    id: number;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+    is_online: boolean;
+    last_active_at: string | null;
+  };
+  last_message: {
+    id: number;
+    sender_id: number;
+    content: string;
+    read_at: string | null;
+    created_at: string;
+  };
+  unread_count: number;
+  can_message: boolean;
 }

@@ -4,7 +4,9 @@ import {
   getCommentById,
   getPostById,
   listCommentsForPost,
+  listExplorePosts,
   listPosts,
+  listSavedPosts,
 } from '../services/postService';
 import { createNotification } from '../services/notificationService';
 import { emitPostEvent } from '../socket/socketManager';
@@ -19,17 +21,20 @@ import { parsePositiveInt, sanitizeText } from '../utils/validation';
 export async function getPosts(req: Request, res: Response): Promise<void> {
   const viewerId = req.user!.id;
   const userIdParam = req.query.userId ? parsePositiveInt(req.query.userId) : undefined;
-  const limit = req.query.limit ? Number(req.query.limit) : 30;
-  const offset = req.query.offset ? Number(req.query.offset) : 0;
+  const limit = Math.min(Math.max(req.query.limit ? Number(req.query.limit) : 20, 1), 50);
+  const offset = Math.max(req.query.offset ? Number(req.query.offset) : 0, 0);
 
-  const posts = await listPosts({
+  const rows = await listPosts({
     viewerId,
     userId: userIdParam ?? undefined,
-    limit: Number.isFinite(limit) ? limit : 30,
+    limit: Number.isFinite(limit) ? limit + 1 : 21,
     offset: Number.isFinite(offset) ? offset : 0,
   });
 
-  res.status(200).json({ posts });
+  const hasMore = rows.length > limit;
+  const posts = hasMore ? rows.slice(0, limit) : rows;
+
+  res.status(200).json({ posts, hasMore });
 }
 
 export async function getSinglePost(req: Request, res: Response): Promise<void> {
@@ -425,4 +430,65 @@ export async function deleteComment(req: Request, res: Response): Promise<void> 
   });
 
   res.status(200).json({ message: 'Comment deleted.', comments_count: commentsCount });
+}
+
+export async function getExplorePosts(req: Request, res: Response): Promise<void> {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 24, 1), 50);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const rows = await listExplorePosts(req.user!.id, limit + 1, offset);
+  const hasMore = rows.length > limit;
+  res.status(200).json({ posts: hasMore ? rows.slice(0, limit) : rows, hasMore });
+}
+
+export async function getSavedPosts(req: Request, res: Response): Promise<void> {
+  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 50);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const rows = await listSavedPosts(req.user!.id, limit + 1, offset);
+  const hasMore = rows.length > limit;
+  res.status(200).json({ posts: hasMore ? rows.slice(0, limit) : rows, hasMore });
+}
+
+export async function savePost(req: Request, res: Response): Promise<void> {
+  const postId = parsePositiveInt(req.params.id);
+  if (!postId) {
+    res.status(400).json({ error: 'Invalid post ID.' });
+    return;
+  }
+
+  const post = await queryOne<{ id: number; user_id: number }>(
+    `SELECT id, user_id FROM posts WHERE id = $1`,
+    [postId]
+  );
+  if (!post) {
+    res.status(404).json({ error: 'Post not found.' });
+    return;
+  }
+
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private.',
+    });
+    return;
+  }
+
+  await query(
+    `INSERT INTO saved_posts (user_id, post_id) VALUES ($1, $2) ON CONFLICT (user_id, post_id) DO NOTHING`,
+    [req.user!.id, postId]
+  );
+  res.status(200).json({ postId, saved: true });
+}
+
+export async function unsavePost(req: Request, res: Response): Promise<void> {
+  const postId = parsePositiveInt(req.params.id);
+  if (!postId) {
+    res.status(400).json({ error: 'Invalid post ID.' });
+    return;
+  }
+
+  await query(`DELETE FROM saved_posts WHERE user_id = $1 AND post_id = $2`, [
+    req.user!.id,
+    postId,
+  ]);
+  res.status(200).json({ postId, saved: false });
 }

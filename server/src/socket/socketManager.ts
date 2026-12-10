@@ -3,13 +3,16 @@ import { Server as SocketIOServer, Socket } from 'socket.io';
 import { parse as parseCookie } from 'cookie';
 import { SESSION_COOKIE_NAME, isOriginAllowed } from '../config/env';
 import { getUserBySessionId } from '../middleware/auth';
-import { query, queryOne } from '../database/db';
+import { query, queryAll, queryOne } from '../database/db';
 import {
+  areAcceptedConnections,
   canViewActivityStatus,
   getAcceptedConnectionIds,
   getBlockedUserIds,
   getPostSocketAudience,
+  isBlockedBetween,
 } from '../services/privacyService';
+import { sanitizeText } from '../utils/validation';
 import { PublicUser } from '../types';
 
 interface AuthenticatedSocket extends Socket {
@@ -197,6 +200,94 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
       }
     });
 
+    socket.on(
+      'dm_send',
+      async (
+        payload: { recipientId?: unknown; content?: unknown },
+        ack?: (res: { ok: boolean; error?: string; message?: unknown }) => void
+      ) => {
+        try {
+          const recipientId = Number(payload?.recipientId);
+          const content = sanitizeText(payload?.content);
+
+          if (!Number.isInteger(recipientId) || recipientId <= 0 || recipientId === user.id) {
+            ack?.({ ok: false, error: 'Invalid recipient.' });
+            return;
+          }
+
+          if (!content || content.length > 2000) {
+            ack?.({ ok: false, error: 'Message must be 1 to 2000 characters.' });
+            return;
+          }
+
+          if (await isBlockedBetween(user.id, recipientId)) {
+            ack?.({ ok: false, error: 'Cannot message this user.' });
+            return;
+          }
+
+          const allowed = await areAcceptedConnections(user.id, recipientId);
+          if (!allowed) {
+            ack?.({
+              ok: false,
+              error: 'Direct messages require an accepted follow between you.',
+            });
+            return;
+          }
+
+          const message = await queryOne<{
+            id: number;
+            sender_id: number;
+            recipient_id: number;
+            content: string;
+            read_at: string | null;
+            created_at: string;
+          }>(
+            `INSERT INTO direct_messages (sender_id, recipient_id, content)
+             VALUES ($1, $2, $3)
+             RETURNING id, sender_id, recipient_id, content, read_at, created_at`,
+            [user.id, recipientId, content]
+          );
+
+          if (!message) {
+            ack?.({ ok: false, error: 'Failed to send message.' });
+            return;
+          }
+
+          io.to(`user:${recipientId}`).emit('dm_new', { message });
+          io.to(`user:${user.id}`).emit('dm_new', { message });
+          ack?.({ ok: true, message });
+        } catch {
+          ack?.({ ok: false, error: 'Could not send message right now.' });
+        }
+      }
+    );
+
+    socket.on('dm_seen', async (payload: { peerId?: unknown }) => {
+      try {
+        const peerId = Number(payload?.peerId);
+        if (!Number.isInteger(peerId) || peerId <= 0 || peerId === user.id) return;
+        if (await isBlockedBetween(user.id, peerId)) return;
+        if (!(await areAcceptedConnections(user.id, peerId))) return;
+
+        const rows = await queryAll<{ id: number }>(
+          `UPDATE direct_messages
+           SET read_at = NOW()
+           WHERE sender_id = $1 AND recipient_id = $2 AND read_at IS NULL
+           RETURNING id`,
+          [peerId, user.id]
+        );
+        if (rows.length > 0) {
+          io.to(`user:${peerId}`).emit('dm_seen', {
+            peerId: user.id,
+            messageIds: rows.map((r) => r.id),
+            readAt: new Date().toISOString(),
+          });
+        }
+      } catch {
+        // Ignore read receipt socket errors
+      }
+    });
+
     socket.on('disconnect', () => {
       const current = onlineUserSockets.get(user.id);
       if (current) {
@@ -219,6 +310,16 @@ export function disconnectSessionSockets(sessionId: string): void {
   for (const socket of ioInstance.sockets.sockets.values()) {
     const authSocket = socket as AuthenticatedSocket;
     if (authSocket.data.sessionId === sessionId) {
+      authSocket.disconnect(true);
+    }
+  }
+}
+
+export function disconnectUserSockets(userId: number): void {
+  if (!ioInstance) return;
+  for (const socket of ioInstance.sockets.sockets.values()) {
+    const authSocket = socket as AuthenticatedSocket;
+    if (authSocket.data.user?.id === userId) {
       authSocket.disconnect(true);
     }
   }

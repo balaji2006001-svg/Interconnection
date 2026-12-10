@@ -1,6 +1,14 @@
 import { Request, Response } from 'express';
+import bcrypt from 'bcrypt';
 import { query, queryAll, queryOne } from '../database/db';
-import { emitToNonBlockedUsers, emitToUser, isUserOnline } from '../socket/socketManager';
+import { clearSessionCookie } from '../middleware/auth';
+import {
+  disconnectSessionSockets,
+  disconnectUserSockets,
+  emitToNonBlockedUsers,
+  emitToUser,
+  isUserOnline,
+} from '../socket/socketManager';
 import { listPosts } from '../services/postService';
 import {
   createNotification,
@@ -14,6 +22,7 @@ import {
   isBlockedBetween,
 } from '../services/privacyService';
 import {
+  deleteChannelMedia,
   deletePublicMedia,
   uploadPublicImage,
   verifyImageMagicBytesBuffer,
@@ -109,7 +118,8 @@ export async function searchUsers(req: Request, res: Response): Promise<void> {
      ORDER BY
        CASE WHEN LOWER(u.username) = LOWER($3) THEN 0
             WHEN LOWER(u.username) LIKE LOWER($4) THEN 1
-            ELSE 2 END,
+            WHEN LOWER(u.full_name) LIKE LOWER($4) THEN 2
+            ELSE 3 END,
        u.full_name ASC
      LIMIT 30`,
     [viewerId, likePattern, searchQuery, `${searchQuery}%`]
@@ -317,6 +327,31 @@ export async function updatePrivacySettings(req: Request, res: Response): Promis
     [nextPrivate, nextActivity, user.id]
   );
 
+  let approvedCount = 0;
+  // When switching from private to public, automatically approve all pending follow requests
+  if (user.is_private && !nextPrivate) {
+    const approvedRows = await queryAll<{ follower_id: number }>(
+      `UPDATE follows
+       SET status = 'accepted'
+       WHERE following_id = $1 AND status = 'pending'
+       RETURNING follower_id`,
+      [user.id]
+    );
+    approvedCount = approvedRows.length;
+    for (const row of approvedRows) {
+      await deleteFollowRequestNotifications(user.id, row.follower_id);
+      await createNotification({
+        recipientId: row.follower_id,
+        senderId: user.id,
+        type: 'follow_accepted',
+        postId: null,
+      });
+    }
+    if (approvedCount > 0) {
+      emitToUser(user.id, 'follow_requests_updated', { autoApproved: approvedCount });
+    }
+  }
+
   const updated = await queryOne<{
     id: number;
     full_name: string;
@@ -334,7 +369,7 @@ export async function updatePrivacySettings(req: Request, res: Response): Promis
     [user.id]
   );
 
-  res.status(200).json({ user: updated });
+  res.status(200).json({ user: updated, autoApprovedCount: approvedCount });
 }
 
 export async function followUser(req: Request, res: Response): Promise<void> {
@@ -571,6 +606,11 @@ export async function getFollowers(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const search = sanitizeText(req.query.q);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 50);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const likePattern = search ? `%${search}%` : null;
+
   const rows = await queryAll<FollowListRow>(
     `SELECT
       u.id, u.full_name, u.username, u.profile_image, u.is_private, u.created_at,
@@ -579,21 +619,27 @@ export async function getFollowers(req: Request, res: Response): Promise<void> {
      JOIN users u ON u.id = f.follower_id
      WHERE f.following_id = $2
        AND f.status = 'accepted'
+       AND ($3::text IS NULL OR u.full_name ILIKE $3 OR u.username ILIKE $3)
        AND NOT EXISTS (
          SELECT 1 FROM user_blocks b
          WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
             OR (b.blocked_id = $1 AND b.blocker_id = u.id)
        )
-     ORDER BY f.created_at DESC`,
-    [viewerId, targetUserId]
+     ORDER BY f.created_at DESC
+     LIMIT $4 OFFSET $5`,
+    [viewerId, targetUserId, likePattern, limit + 1, offset]
   );
 
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
+
   res.status(200).json({
-    users: rows.map((r) => ({
+    users: slice.map((r) => ({
       ...r,
       is_private: Boolean(r.is_private),
       follow_status: normalizeFollowStatus(r.follow_status),
     })),
+    hasMore,
   });
 }
 
@@ -613,6 +659,11 @@ export async function getFollowing(req: Request, res: Response): Promise<void> {
     return;
   }
 
+  const search = sanitizeText(req.query.q);
+  const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 50);
+  const offset = Math.max(Number(req.query.offset) || 0, 0);
+  const likePattern = search ? `%${search}%` : null;
+
   const rows = await queryAll<FollowListRow>(
     `SELECT
       u.id, u.full_name, u.username, u.profile_image, u.is_private, u.created_at,
@@ -621,21 +672,27 @@ export async function getFollowing(req: Request, res: Response): Promise<void> {
      JOIN users u ON u.id = f.following_id
      WHERE f.follower_id = $2
        AND f.status = 'accepted'
+       AND ($3::text IS NULL OR u.full_name ILIKE $3 OR u.username ILIKE $3)
        AND NOT EXISTS (
          SELECT 1 FROM user_blocks b
          WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
             OR (b.blocked_id = $1 AND b.blocker_id = u.id)
        )
-     ORDER BY f.created_at DESC`,
-    [viewerId, targetUserId]
+     ORDER BY f.created_at DESC
+     LIMIT $4 OFFSET $5`,
+    [viewerId, targetUserId, likePattern, limit + 1, offset]
   );
 
+  const hasMore = rows.length > limit;
+  const slice = hasMore ? rows.slice(0, limit) : rows;
+
   res.status(200).json({
-    users: rows.map((r) => ({
+    users: slice.map((r) => ({
       ...r,
       is_private: Boolean(r.is_private),
       follow_status: normalizeFollowStatus(r.follow_status),
     })),
+    hasMore,
   });
 }
 
@@ -715,4 +772,61 @@ export async function getBlockedUsers(req: Request, res: Response): Promise<void
   );
 
   res.status(200).json({ users: rows });
+}
+
+export async function deleteMyAccount(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.id;
+  const currentPassword =
+    typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+
+  if (!currentPassword) {
+    res
+      .status(400)
+      .json({ error: 'Please enter your current password to delete your account.' });
+    return;
+  }
+
+  const account = await queryOne<{
+    id: number;
+    password_hash: string;
+    profile_image: string | null;
+  }>(`SELECT id, password_hash, profile_image FROM users WHERE id = $1`, [userId]);
+
+  if (!account) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  const passwordMatches = await bcrypt.compare(currentPassword, account.password_hash);
+  if (!passwordMatches) {
+    res.status(401).json({ error: 'Incorrect password. Account deletion cancelled.' });
+    return;
+  }
+
+  const [postMediaRows, channelMediaRows] = await Promise.all([
+    queryAll<{ image_path: string }>(
+      `SELECT image_path FROM posts WHERE user_id = $1 AND image_path IS NOT NULL`,
+      [userId]
+    ),
+    queryAll<{ channel_id: number; media_path: string }>(
+      `SELECT channel_id, media_path FROM channel_messages WHERE user_id = $1 AND media_path IS NOT NULL`,
+      [userId]
+    ),
+  ]);
+
+  await query(`DELETE FROM users WHERE id = $1`, [userId]);
+
+  await Promise.allSettled([
+    deletePublicMedia(account.profile_image),
+    ...postMediaRows.map((row) => deletePublicMedia(row.image_path)),
+    ...channelMediaRows.map((row) => deleteChannelMedia(row.channel_id, row.media_path)),
+  ]);
+
+  disconnectUserSockets(userId);
+  if (req.sessionId) {
+    disconnectSessionSockets(req.sessionId);
+  }
+  clearSessionCookie(res, req);
+
+  res.status(200).json({ message: 'Your account and data have been deleted.' });
 }

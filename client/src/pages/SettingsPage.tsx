@@ -3,18 +3,22 @@ import { Link, useNavigate } from 'react-router-dom';
 import {
   Sun,
   Moon,
+  Monitor,
   Lock,
   Shield,
   Eye,
   Ban,
   User as UserIcon,
   LogOut,
+  Trash2,
+  Download,
 } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
+import { usePwaInstall } from '../hooks/usePwaInstall';
 import { api } from '../services/api';
 import { BlockedUserItem } from '../types';
 
@@ -23,6 +27,7 @@ export function SettingsPage() {
   const { theme, setTheme } = useTheme();
   const { showToast } = useToast();
   const navigate = useNavigate();
+  const { canInstall, isIosSafari, promptInstall } = usePwaInstall();
 
   // Edit profile quick form
   const [fullName, setFullName] = useState(user?.full_name || '');
@@ -42,6 +47,11 @@ export function SettingsPage() {
   );
   const [savingPrivacy, setSavingPrivacy] = useState(false);
   const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
+
+  // Delete account state
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
+  const [deletePassword, setDeletePassword] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   useEffect(() => {
     setIsPrivate(Boolean(user?.is_private ?? true));
@@ -69,7 +79,14 @@ export function SettingsPage() {
       setUser(res.user);
       setIsPrivate(Boolean(res.user.is_private));
       setShowActivityStatus(Boolean(res.user.show_activity_status));
-      showToast('Privacy settings updated.', 'success');
+      if (res.autoApprovedCount && res.autoApprovedCount > 0) {
+        showToast(
+          `Account is now public. ${res.autoApprovedCount} pending follow request${res.autoApprovedCount === 1 ? '' : 's'} approved.`,
+          'success'
+        );
+      } else {
+        showToast('Privacy settings updated.', 'success');
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : 'Failed to update privacy settings.', 'error');
     } finally {
@@ -144,6 +161,25 @@ export function SettingsPage() {
     navigate('/login');
   };
 
+  const handleDeleteAccount = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!deletePassword) {
+      showToast('Enter your current password to confirm deletion.', 'error');
+      return;
+    }
+    setDeletingAccount(true);
+    try {
+      await api.deleteMyAccount(deletePassword);
+      await logout();
+      showToast('Your account has been deleted.', 'info');
+      navigate('/');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not delete your account.', 'error');
+    } finally {
+      setDeletingAccount(false);
+    }
+  };
+
   return (
     <AppLayout>
       <div className="space-y-5">
@@ -164,30 +200,42 @@ export function SettingsPage() {
             )}
             Appearance Theme
           </h2>
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-3 gap-2.5">
             <button
               type="button"
               onClick={() => setTheme('light')}
-              className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl border text-sm font-semibold transition-all ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs sm:text-sm font-semibold transition-all ${
                 theme === 'light'
-                  ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                  ? 'border-[#1F7A7A] bg-[#1F7A7A]/10 text-[#1F7A7A] dark:text-teal-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
               <Sun className="w-4 h-4" />
-              Light Mode
+              Light
             </button>
             <button
               type="button"
               onClick={() => setTheme('dark')}
-              className={`flex items-center justify-center gap-2 py-3 px-4 rounded-xl border text-sm font-semibold transition-all ${
+              className={`min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs sm:text-sm font-semibold transition-all ${
                 theme === 'dark'
-                  ? 'border-indigo-500 bg-indigo-950/60 text-indigo-300'
+                  ? 'border-[#1F7A7A] bg-[#1F7A7A]/15 text-[#1F7A7A] dark:text-teal-300'
                   : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
               }`}
             >
               <Moon className="w-4 h-4" />
-              Dark Mode
+              Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => setTheme('system')}
+              className={`min-h-[44px] flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs sm:text-sm font-semibold transition-all ${
+                theme === 'system'
+                  ? 'border-[#1F7A7A] bg-[#1F7A7A]/10 text-[#1F7A7A] dark:text-teal-300'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Monitor className="w-4 h-4" />
+              System
             </button>
           </div>
         </section>
@@ -244,7 +292,7 @@ export function SettingsPage() {
             <button
               type="submit"
               disabled={savingProfile}
-              className="px-4 py-2 rounded-xl text-sm font-semibold bg-gradient-to-r from-blue-600 to-indigo-600 text-white hover:opacity-95 disabled:opacity-60"
+              className="min-h-[44px] px-4 py-2 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196565] text-white disabled:opacity-60"
             >
               {savingProfile ? 'Saving...' : 'Save Profile'}
             </button>
@@ -411,26 +459,59 @@ export function SettingsPage() {
           </form>
         </section>
 
-        {/* About & Privacy */}
+        {/* Install Meshly App */}
+        {(canInstall || isIosSafari) && (
+          <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
+            <div className="space-y-1">
+              <h2 className="text-sm font-bold flex items-center gap-2">
+                <Download className="w-4 h-4 text-[#1F7A7A]" />
+                Install Meshly
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {canInstall
+                  ? 'Add Meshly to your home screen for full-screen, faster access.'
+                  : 'On iPhone/iPad: tap Share in Safari, then choose "Add to Home Screen".'}
+              </p>
+            </div>
+            {canInstall && (
+              <button
+                type="button"
+                onClick={() => void promptInstall()}
+                className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196666] text-white transition-colors"
+              >
+                <Download className="w-4 h-4" />
+                Install Meshly
+              </button>
+            )}
+          </section>
+        )}
+
+        {/* About, Privacy & Terms */}
         <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-sm font-bold">About &amp; Privacy</h2>
+            <h2 className="text-sm font-bold">About, Privacy &amp; Terms</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Learn how Meshly channels and private access controls work
+              Learn how Meshly privacy controls, channels, and terms work
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-2.5">
             <Link
               to="/about"
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+              className="min-h-[40px] inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
             >
               About Meshly
             </Link>
             <Link
               to="/privacy"
-              className="px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-50 dark:bg-teal-950/60 text-[#1F7A7A] dark:text-teal-300 hover:bg-teal-100"
+              className="min-h-[40px] inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-teal-50 dark:bg-teal-950/60 text-[#1F7A7A] dark:text-teal-300 hover:bg-teal-100"
             >
               Privacy Policy
+            </Link>
+            <Link
+              to="/terms"
+              className="min-h-[40px] inline-flex items-center px-3.5 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 hover:bg-slate-200 dark:hover:bg-slate-700"
+            >
+              Terms of Service
             </Link>
           </div>
         </section>
@@ -446,11 +527,74 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={handleLogout}
-            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 transition-colors"
+            className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-rose-600 text-white hover:bg-rose-700 transition-colors"
           >
             <LogOut className="w-4 h-4" />
             Log Out
           </button>
+        </section>
+
+        {/* Delete My Account */}
+        <section className="bg-white dark:bg-slate-900 border border-rose-200/80 dark:border-rose-900/60 rounded-2xl p-5 shadow-sm space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 className="text-sm font-bold text-rose-600 dark:text-rose-400 flex items-center gap-2">
+                <Trash2 className="w-4 h-4" />
+                Delete My Account
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Permanently remove your profile, posts, messages, and uploaded photos.
+              </p>
+            </div>
+            {!showDeleteConfirm && (
+              <button
+                type="button"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold border border-rose-300 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors"
+              >
+                Delete my account
+              </button>
+            )}
+          </div>
+
+          {showDeleteConfirm && (
+            <form
+              onSubmit={handleDeleteAccount}
+              className="pt-3 border-t border-rose-100 dark:border-rose-900/50 space-y-3"
+            >
+              <p className="text-xs font-medium text-rose-700 dark:text-rose-300">
+                This action cannot be undone. Enter your current password to permanently delete your account.
+              </p>
+              <input
+                type="password"
+                required
+                value={deletePassword}
+                onChange={(e) => setDeletePassword(e.target.value)}
+                placeholder="Enter your current password"
+                className="w-full rounded-xl border border-rose-200 dark:border-rose-800 bg-rose-50/40 dark:bg-slate-800 px-3.5 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-rose-500"
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="submit"
+                  disabled={deletingAccount || !deletePassword}
+                  className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 hover:bg-rose-700 text-white disabled:opacity-60"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  {deletingAccount ? 'Deleting...' : 'Permanently Delete Account'}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowDeleteConfirm(false);
+                    setDeletePassword('');
+                  }}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200"
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
         </section>
       </div>
     </AppLayout>

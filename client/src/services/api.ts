@@ -7,10 +7,11 @@ import {
   ChannelMessage,
   ChannelVisibility,
   Comment,
+  ConversationSummary,
+  DirectMessage,
   FollowRequestItem,
   FollowStatus,
   MyJoinRequest,
-  NetworkInfo,
   NotificationItem,
   Post,
   SearchUserResult,
@@ -60,6 +61,26 @@ export function clearAuthToken(): void {
   }
 }
 
+const REQUEST_TIMEOUT_MS = 30000;
+
+function friendlyHttpError(status: number, rawMsg: string, code?: string): string {
+  if (code === 'NOT_FOUND' || /api endpoint not found/i.test(rawMsg)) {
+    return 'This action is temporarily unavailable. Please try again in a moment.';
+  }
+  if (status === 404 && !rawMsg) {
+    return 'The requested item could not be found.';
+  }
+  if (status === 408 || status === 504) {
+    return 'The server took too long to respond. Please try again.';
+  }
+  if (status >= 500) {
+    return rawMsg && rawMsg.length < 160 && !/<[a-z][\s\S]*>/i.test(rawMsg)
+      ? rawMsg
+      : 'Something went wrong on our server. Please try again in a moment.';
+  }
+  return rawMsg || 'Something went wrong. Please try again.';
+}
+
 async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
   const isFormData = options.body instanceof FormData;
   const headers: Record<string, string> = {};
@@ -73,19 +94,52 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
     headers['Authorization'] = `Bearer ${token}`;
   }
 
-  const response = await fetch(apiUrl(url), {
-    ...options,
-    credentials: 'include',
-    headers: {
-      ...headers,
-      ...(options.headers as Record<string, string> | undefined),
-    },
-  });
+  const controller = new AbortController();
+  const timeoutId = window.setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  const callerSignal = options.signal;
+  const onCallerAbort = () => controller.abort();
+  if (callerSignal) {
+    if (callerSignal.aborted) controller.abort();
+    else callerSignal.addEventListener('abort', onCallerAbort, { once: true });
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(apiUrl(url), {
+      ...options,
+      signal: controller.signal,
+      credentials: 'include',
+      headers: {
+        ...headers,
+        ...(options.headers as Record<string, string> | undefined),
+      },
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new ApiError(
+        'The server took too long to respond. Please check your connection and try again.',
+        408,
+        'TIMEOUT'
+      );
+    }
+    throw new ApiError(
+      'Could not reach Meshly right now. Please check your internet connection and try again.',
+      0,
+      'NETWORK_ERROR'
+    );
+  } finally {
+    window.clearTimeout(timeoutId);
+    if (callerSignal) {
+      callerSignal.removeEventListener('abort', onCallerAbort);
+    }
+  }
 
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
+    const rawMsg = typeof data.error === 'string' ? data.error : '';
+    const friendlyMessage = friendlyHttpError(response.status, rawMsg, data.code);
     throw new ApiError(
-      data.error || 'Request failed. Please try again.',
+      friendlyMessage,
       response.status,
       data.code,
       data.retryAfterSeconds
@@ -96,9 +150,6 @@ async function apiFetch<T>(url: string, options: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
-  // Network info
-  getNetworkInfo: () => apiFetch<NetworkInfo>('/api/network-info'),
-
   // Auth & Email Verification
   requestRegistrationCode: (payload: {
     full_name: string;
@@ -160,17 +211,68 @@ export const api = {
     if (params?.limit) query.set('limit', String(params.limit));
     if (params?.offset) query.set('offset', String(params.offset));
     const qs = query.toString();
-    return apiFetch<{ posts: Post[] }>(`/api/posts${qs ? `?${qs}` : ''}`);
+    return apiFetch<{ posts: Post[]; hasMore?: boolean }>(`/api/posts${qs ? `?${qs}` : ''}`);
+  },
+
+  getExplorePosts: (params?: { limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.offset) query.set('offset', String(params.offset));
+    const qs = query.toString();
+    return apiFetch<{ posts: Post[]; hasMore?: boolean }>(`/api/posts/explore${qs ? `?${qs}` : ''}`);
+  },
+
+  getSavedPosts: (params?: { limit?: number; offset?: number }) => {
+    const query = new URLSearchParams();
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.offset) query.set('offset', String(params.offset));
+    const qs = query.toString();
+    return apiFetch<{ posts: Post[]; hasMore?: boolean }>(`/api/posts/saved${qs ? `?${qs}` : ''}`);
   },
 
   getPost: (postId: number) =>
     apiFetch<{ post: Post; comments: Comment[] }>(`/api/posts/${postId}`),
 
-  createPost: (formData: FormData) =>
-    apiFetch<{ post: Post }>('/api/posts', {
-      method: 'POST',
-      body: formData,
-    }),
+  createPost: (formData: FormData, onProgress?: (percent: number) => void) => {
+    if (!onProgress) {
+      return apiFetch<{ post: Post }>('/api/posts', {
+        method: 'POST',
+        body: formData,
+      });
+    }
+
+    return new Promise<{ post: Post }>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      xhr.open('POST', apiUrl('/api/posts'));
+      xhr.withCredentials = true;
+      const token = getAuthToken();
+      if (token) {
+        xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+      }
+      xhr.upload.onprogress = (ev) => {
+        if (ev.lengthComputable && ev.total > 0) {
+          onProgress(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+        }
+      };
+      xhr.onload = () => {
+        onProgress(100);
+        try {
+          const data = JSON.parse(xhr.responseText || '{}');
+          if (xhr.status >= 200 && xhr.status < 300) {
+            resolve(data as { post: Post });
+          } else {
+            reject(new ApiError(data.error || 'Failed to publish post.', xhr.status, data.code));
+          }
+        } catch {
+          reject(new ApiError('Failed to parse server response.', xhr.status || 500));
+        }
+      };
+      xhr.onerror = () => {
+        reject(new ApiError('Network error while uploading post.', 0));
+      };
+      xhr.send(formData);
+    });
+  },
 
   updatePost: (postId: number, content: string) =>
     apiFetch<{ post: Post }>(`/api/posts/${postId}`, {
@@ -194,6 +296,16 @@ export const api = {
       `/api/posts/${postId}/like`,
       { method: 'DELETE' }
     ),
+
+  savePost: (postId: number) =>
+    apiFetch<{ postId: number; saved: boolean }>(`/api/posts/${postId}/save`, {
+      method: 'POST',
+    }),
+
+  unsavePost: (postId: number) =>
+    apiFetch<{ postId: number; saved: boolean }>(`/api/posts/${postId}/save`, {
+      method: 'DELETE',
+    }),
 
   getComments: (postId: number) =>
     apiFetch<{ comments: Comment[] }>(`/api/posts/${postId}/comments`),
@@ -230,7 +342,7 @@ export const api = {
     is_private?: boolean;
     show_activity_status?: boolean;
   }) =>
-    apiFetch<{ user: User }>('/api/users/privacy-settings', {
+    apiFetch<{ user: User; autoApprovedCount?: number }>('/api/users/privacy-settings', {
       method: 'PUT',
       body: JSON.stringify(payload),
     }),
@@ -267,11 +379,27 @@ export const api = {
       { method: 'DELETE' }
     ),
 
-  getFollowers: (userId: number) =>
-    apiFetch<{ users: SearchUserResult[] }>(`/api/users/${userId}/followers`),
+  getFollowers: (userId: number, params?: { q?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ users: SearchUserResult[]; hasMore?: boolean }>(
+      `/api/users/${userId}/followers${suffix}`
+    );
+  },
 
-  getFollowing: (userId: number) =>
-    apiFetch<{ users: SearchUserResult[] }>(`/api/users/${userId}/following`),
+  getFollowing: (userId: number, params?: { q?: string; limit?: number; offset?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.q) qs.set('q', params.q);
+    if (params?.limit) qs.set('limit', String(params.limit));
+    if (params?.offset) qs.set('offset', String(params.offset));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{ users: SearchUserResult[]; hasMore?: boolean }>(
+      `/api/users/${userId}/following${suffix}`
+    );
+  },
 
   blockUser: (userId: number) =>
     apiFetch<{ message: string }>(`/api/users/${userId}/block`, { method: 'POST' }),
@@ -411,5 +539,57 @@ export const api = {
   deleteChannelMessage: (channelId: number, messageId: number) =>
     apiFetch<{ message: string }>(`/api/channels/${channelId}/messages/${messageId}`, {
       method: 'DELETE',
+    }),
+
+  // Direct Messages
+  getConversations: () =>
+    apiFetch<{ conversations: ConversationSummary[]; unreadCount: number }>(
+      '/api/messages/conversations'
+    ),
+
+  getUnreadMessagesCount: () =>
+    apiFetch<{ unreadCount: number }>('/api/messages/unread-count'),
+
+  getConversationThread: (userId: number, params?: { beforeId?: number; limit?: number }) => {
+    const qs = new URLSearchParams();
+    if (params?.beforeId) qs.set('beforeId', String(params.beforeId));
+    if (params?.limit) qs.set('limit', String(params.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiFetch<{
+      peer: {
+        id: number;
+        full_name: string;
+        username: string;
+        profile_image: string | null;
+        is_online: boolean;
+        last_active_at: string | null;
+      };
+      canMessage: boolean;
+      messages: DirectMessage[];
+      hasMore: boolean;
+      unreadCount: number;
+    }>(`/api/messages/${userId}${suffix}`);
+  },
+
+  sendDirectMessage: (userId: number, content: string) =>
+    apiFetch<{ message: DirectMessage }>(`/api/messages/${userId}`, {
+      method: 'POST',
+      body: JSON.stringify({ content }),
+    }),
+
+  markThreadAsRead: (userId: number) =>
+    apiFetch<{ unreadCount: number; markedIds: number[] }>(`/api/messages/${userId}/read`, {
+      method: 'POST',
+    }),
+
+  deleteDirectMessage: (messageId: number) =>
+    apiFetch<{ message: string; messageId: number }>(`/api/messages/item/${messageId}`, {
+      method: 'DELETE',
+    }),
+
+  deleteMyAccount: (current_password: string) =>
+    apiFetch<{ message: string }>('/api/users/me', {
+      method: 'DELETE',
+      body: JSON.stringify({ current_password }),
     }),
 };

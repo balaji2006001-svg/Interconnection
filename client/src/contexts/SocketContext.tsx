@@ -4,7 +4,7 @@ import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { api, getAuthToken } from '../services/api';
 import { API_BASE_URL } from '../config/env';
-import { NotificationItem } from '../types';
+import { DirectMessage, NotificationItem } from '../types';
 
 interface SocketContextValue {
   socket: Socket | null;
@@ -13,6 +13,8 @@ interface SocketContextValue {
   unreadNotifications: number;
   setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
   pendingFollowRequests: number;
+  unreadMessages: number;
+  setUnreadMessages: React.Dispatch<React.SetStateAction<number>>;
   refreshCounts: () => Promise<void>;
 }
 
@@ -26,14 +28,19 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
   const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [pendingFollowRequests, setPendingFollowRequests] = useState(0);
+  const [unreadMessages, setUnreadMessages] = useState(0);
 
   const refreshCounts = useCallback(async () => {
     try {
-      const notifRes = await api.getNotifications();
+      const [notifRes, dmRes] = await Promise.all([
+        api.getNotifications(),
+        api.getUnreadMessagesCount(),
+      ]);
       setUnreadNotifications(notifRes.unreadCount);
       if (typeof notifRes.pendingRequestsCount === 'number') {
         setPendingFollowRequests(notifRes.pendingRequestsCount);
       }
+      setUnreadMessages(dmRes.unreadCount);
     } catch {
       // ignore when offline or unauthenticated
     }
@@ -46,6 +53,7 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       setOnlineUserIds(new Set());
       setUnreadNotifications(0);
       setPendingFollowRequests(0);
+      setUnreadMessages(0);
       return;
     }
 
@@ -92,6 +100,12 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       void refreshCounts();
     });
 
+    newSocket.on('dm_new', (payload: { message?: DirectMessage }) => {
+      if (payload?.message && payload.message.sender_id !== user.id) {
+        setUnreadMessages((prev) => prev + 1);
+      }
+    });
+
     newSocket.on('new_notification', (notif: NotificationItem) => {
       setUnreadNotifications((prev) => prev + 1);
       if (notif.type === 'follow_request') {
@@ -117,12 +131,11 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       showToast(`@${notif.sender.username} ${actionText}`, 'info');
     });
 
-    // Silent background reconciliation for unread notifications & follow requests
     const syncTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         void refreshCounts();
       }
-    }, 10000);
+    }, 12000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
@@ -151,6 +164,8 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
         unreadNotifications,
         setUnreadNotifications,
         pendingFollowRequests,
+        unreadMessages,
+        setUnreadMessages,
         refreshCounts,
       }}
     >
