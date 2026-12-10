@@ -8,7 +8,11 @@ import {
 } from '../services/postService';
 import { createNotification } from '../services/notificationService';
 import { emitToAll } from '../socket/socketManager';
-import { deleteUploadedFile, verifyImageMagicBytes } from '../middleware/upload';
+import {
+  deletePublicMedia,
+  uploadPublicImage,
+  verifyImageMagicBytesBuffer,
+} from '../services/mediaStorageService';
 import { parsePositiveInt, sanitizeText } from '../utils/validation';
 
 export async function getPosts(req: Request, res: Response): Promise<void> {
@@ -50,12 +54,11 @@ export async function createPost(req: Request, res: Response): Promise<void> {
   let imagePath: string | null = null;
 
   if (req.file) {
-    if (!verifyImageMagicBytes(req.file.path)) {
-      deleteUploadedFile(req.file.filename);
+    if (!verifyImageMagicBytesBuffer(req.file.buffer)) {
       res.status(400).json({ error: 'Uploaded file is not a valid JPG, PNG, or WEBP image.' });
       return;
     }
-    imagePath = `/uploads/${req.file.filename}`;
+    imagePath = await uploadPublicImage(req.file.buffer, req.file.originalname, 'meshly/posts');
   }
 
   if (!content && !imagePath) {
@@ -64,7 +67,7 @@ export async function createPost(req: Request, res: Response): Promise<void> {
   }
 
   if (content.length > 2000) {
-    if (imagePath) deleteUploadedFile(imagePath);
+    if (imagePath) await deletePublicMedia(imagePath);
     res.status(400).json({ error: 'Post content cannot exceed 2000 characters.' });
     return;
   }
@@ -158,7 +161,7 @@ export async function deletePost(req: Request, res: Response): Promise<void> {
   }
 
   await query(`DELETE FROM posts WHERE id = $1`, [postId]);
-  deleteUploadedFile(existing.image_path);
+  await deletePublicMedia(existing.image_path);
 
   emitToAll('post_deleted', { postId });
   res.status(200).json({ message: 'Post deleted.' });

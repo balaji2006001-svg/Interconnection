@@ -120,7 +120,7 @@ export function ConnectedUsersPage() {
           <div>
             <h1 className="text-xl font-bold tracking-tight">Connected Users</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              {onlineCount} online now · {enrichedUsers.length} registered on this network
+              {onlineCount} online now · {enrichedUsers.length} registered members
             </p>
           </div>
           <div className="inline-flex rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-1">
@@ -170,7 +170,7 @@ export function ConnectedUsersPage() {
             description={
               search
                 ? `No community members matched "${search}".`
-                : 'Invite friends on the same Wi-Fi hotspot to register an account!'
+                : 'Invite friends to join Meshly and register an account!'
             }
           />
         ) : (

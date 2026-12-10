@@ -55,7 +55,7 @@ export function LoginPage() {
           <div className="mb-6">
             <h1 className="text-2xl font-bold">Welcome back</h1>
             <p className="text-sm text-slate-500 dark:text-slate-400 mt-1">
-              Sign in to Meshly on your local network
+              Sign in to your Meshly account
             </p>
           </div>
 

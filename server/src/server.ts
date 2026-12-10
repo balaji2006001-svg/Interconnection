@@ -16,6 +16,7 @@ import {
   PORT,
   UPLOADS_DIR,
   getMissingEmailEnvVars,
+  isCloudinaryConfigured,
   isOriginAllowed,
   validateDatabaseUrl,
 } from './config/env';
@@ -138,6 +139,7 @@ async function bootstrap(): Promise<void> {
     );
     console.log(`  CLIENT_URL    : ${CLIENT_URL || 'Not set (local dev origins only)'}`);
     console.log(`  COOKIE_DOMAIN : ${COOKIE_DOMAIN || 'Not set (host-only cookie)'}`);
+    console.log(`  Media storage : ${isCloudinaryConfigured ? 'Cloudinary (persistent)' : 'Local disk fallback'}`);
     console.log(`  CORS origins  : ${ALLOWED_ORIGINS.join(', ')}`);
     if (missingEnv.length > 0) {
       console.warn(`  [WARN] Missing or placeholder email env vars: ${missingEnv.join(', ')}`);

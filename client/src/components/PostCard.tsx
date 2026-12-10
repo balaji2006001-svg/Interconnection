@@ -11,8 +11,9 @@ import {
   X,
   Check,
   Maximize2,
+  ImageOff,
 } from 'lucide-react';
-import { apiUrl } from '../config/env';
+import { assetUrl } from '../config/env';
 import { Comment, Post } from '../types';
 import { Avatar } from './Avatar';
 import { useAuth } from '../contexts/AuthContext';
@@ -55,10 +56,15 @@ export function PostCard({
   const [submittingComment, setSubmittingComment] = useState(false);
   const [liking, setLiking] = useState(false);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [imageBroken, setImageBroken] = useState(false);
 
   useEffect(() => {
     setEditText(post.content);
   }, [post.content]);
+
+  useEffect(() => {
+    setImageBroken(false);
+  }, [post.image_path]);
 
   useEffect(() => {
     if (!showComments || commentsLoaded) return;
@@ -381,21 +387,31 @@ export function PostCard({
         {post.image_path && (
           <div className="px-4 sm:px-5 pb-3">
             <div className="relative group rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-800 border border-slate-200/70 dark:border-slate-800">
-              <img
-                src={apiUrl(post.image_path)}
-                alt="Post attachment"
-                loading="lazy"
-                onClick={() => setLightboxOpen(true)}
-                className="w-full max-h-[460px] object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
-              />
-              <button
-                type="button"
-                onClick={() => setLightboxOpen(true)}
-                className="absolute bottom-2.5 right-2.5 p-1.5 rounded-lg bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
-                aria-label="Expand image"
-              >
-                <Maximize2 className="w-4 h-4" />
-              </button>
+              {imageBroken ? (
+                <div className="flex flex-col items-center justify-center gap-1.5 py-10 px-4 text-slate-400 dark:text-slate-500">
+                  <ImageOff className="w-7 h-7" />
+                  <span className="text-xs font-medium">Image unavailable</span>
+                </div>
+              ) : (
+                <>
+                  <img
+                    src={assetUrl(post.image_path)}
+                    alt="Post attachment"
+                    loading="lazy"
+                    onClick={() => setLightboxOpen(true)}
+                    onError={() => setImageBroken(true)}
+                    className="w-full max-h-[460px] object-cover cursor-zoom-in transition-transform duration-300 group-hover:scale-[1.01]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightboxOpen(true)}
+                    className="absolute bottom-2.5 right-2.5 p-1.5 rounded-lg bg-slate-900/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                    aria-label="Expand image"
+                  >
+                    <Maximize2 className="w-4 h-4" />
+                  </button>
+                </>
+              )}
             </div>
           </div>
         )}
@@ -534,7 +550,7 @@ export function PostCard({
       </article>
 
       {/* Lightbox Modal */}
-      {lightboxOpen && post.image_path && (
+      {lightboxOpen && post.image_path && !imageBroken && (
         <div
           className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4"
           onClick={() => setLightboxOpen(false)}
@@ -548,8 +564,12 @@ export function PostCard({
             <X className="w-6 h-6" />
           </button>
           <img
-            src={apiUrl(post.image_path)}
+            src={assetUrl(post.image_path)}
             alt="Full size post"
+            onError={() => {
+              setImageBroken(true);
+              setLightboxOpen(false);
+            }}
             className="max-w-full max-h-[90vh] rounded-xl object-contain shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />

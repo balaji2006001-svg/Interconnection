@@ -134,7 +134,7 @@ export function NotificationsPage() {
         ) : notifications.length === 0 ? (
           <EmptyState
             title="No notifications yet"
-            description="When people on your local network like, comment on your posts, or follow you, notifications will appear here."
+            description="When people in the Meshly community like, comment on your posts, or follow you, notifications will appear here."
           />
         ) : (
           <div className="space-y-2.5">

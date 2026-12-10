@@ -186,3 +186,16 @@ export const ALLOWED_IMAGE_MIME_TYPES = new Set([
   'image/webp',
 ]);
 export const ALLOWED_IMAGE_EXTENSIONS = new Set(['.jpg', '.jpeg', '.png', '.webp']);
+
+export const CLOUDINARY_CLOUD_NAME = (process.env.CLOUDINARY_CLOUD_NAME || '')
+  .replace(/['"]/g, '')
+  .trim();
+export const CLOUDINARY_API_KEY = (process.env.CLOUDINARY_API_KEY || '')
+  .replace(/['"]/g, '')
+  .trim();
+export const CLOUDINARY_API_SECRET = (process.env.CLOUDINARY_API_SECRET || '')
+  .replace(/['"]/g, '')
+  .trim();
+export const isCloudinaryConfigured = Boolean(
+  CLOUDINARY_CLOUD_NAME && CLOUDINARY_API_KEY && CLOUDINARY_API_SECRET
+);

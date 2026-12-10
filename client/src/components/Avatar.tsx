@@ -1,4 +1,5 @@
-import { apiUrl } from '../config/env';
+import { useEffect, useState } from 'react';
+import { assetUrl } from '../config/env';
 import { getInitials } from '../utils/format';
 
 interface AvatarProps {
@@ -26,12 +27,21 @@ const DOT_CLASSES: Record<NonNullable<AvatarProps['size']>, string> = {
 };
 
 export function Avatar({ name, src, size = 'md', isOnline, className = '' }: AvatarProps) {
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [src]);
+
+  const showImage = Boolean(src) && !imgFailed;
+
   return (
     <div className={`relative inline-flex shrink-0 ${className}`}>
-      {src ? (
+      {showImage && src ? (
         <img
-          src={apiUrl(src)}
+          src={assetUrl(src)}
           alt={name}
+          onError={() => setImgFailed(true)}
           className={`${SIZE_CLASSES[size]} rounded-full object-cover ring-2 ring-slate-200/80 dark:ring-slate-800 bg-slate-200 dark:bg-slate-800`}
         />
       ) : (

@@ -49,13 +49,13 @@ export function PrivacyPolicyPage() {
         <section className="space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
           <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <Database className="w-4 h-4 text-[#1F7A7A]" />
-            1. Local Network Storage &amp; Account Data
+            1. Cloud Storage &amp; Account Data
           </h2>
           <p>
-            Meshly runs on your local Wi-Fi or hotspot host machine using a local SQLite database.
+            Meshly runs as a web application backed by Neon PostgreSQL and Cloudinary media storage.
             When you create an account, Meshly stores your full name, username, email address,
             optional bio/avatar, and a salted bcrypt hash of your password. Authentication uses
-            HTTP-only session cookies so credentials are never exposed to client-side scripts.
+            HTTP-only session cookies and Bearer tokens so credentials are never exposed.
           </p>
         </section>
 
@@ -66,7 +66,7 @@ export function PrivacyPolicyPage() {
           </h2>
           <p>
             <strong>Public channels</strong> are discoverable in channel lists and search by any
-            authenticated user on the network.
+            authenticated user on Meshly.
           </p>
           <p>
             <strong>Private channels</strong> are strictly invite-only and enforced by server-side

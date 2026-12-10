@@ -3,8 +3,19 @@ import path from 'path';
 import bcrypt from 'bcrypt';
 import { Request, Response } from 'express';
 import { PRIVATE_CHANNEL_UPLOADS_DIR } from '../config/env';
-import { generateUniqueChannelCode, query, queryOne, withTransaction } from '../database/db';
-import { deleteChannelMediaFile, verifyImageMagicBytes } from '../middleware/upload';
+import {
+  generateUniqueChannelCode,
+  query,
+  queryAll,
+  queryOne,
+  withTransaction,
+} from '../database/db';
+import {
+  deleteChannelMedia,
+  loadChannelMedia,
+  uploadPrivateChannelMedia,
+  verifyImageMagicBytesBuffer,
+} from '../services/mediaStorageService';
 import {
   getChannelAdminUserIds,
   getChannelDTOForUser,
@@ -233,7 +244,16 @@ export async function updateChannel(req: Request, res: Response): Promise<void> 
 
 export async function deleteChannel(req: Request, res: Response): Promise<void> {
   const channelId = req.channel!.id;
+  const mediaRows = await queryAll<{ media_path: string }>(
+    `SELECT media_path FROM channel_messages WHERE channel_id = $1 AND media_path IS NOT NULL`,
+    [channelId]
+  );
+
   await query(`DELETE FROM channels WHERE id = $1`, [channelId]);
+
+  await Promise.allSettled(
+    mediaRows.map((row) => deleteChannelMedia(channelId, row.media_path))
+  );
 
   const mediaDir = path.join(PRIVATE_CHANNEL_UPLOADS_DIR, String(channelId));
   if (mediaDir.startsWith(PRIVATE_CHANNEL_UPLOADS_DIR + path.sep) && fs.existsSync(mediaDir)) {
@@ -783,12 +803,15 @@ export async function postChannelMessage(req: Request, res: Response): Promise<v
   let mediaPath: string | null = null;
 
   if (req.file) {
-    if (!verifyImageMagicBytes(req.file.path)) {
-      deleteChannelMediaFile(channel.id, req.file.filename);
+    if (!verifyImageMagicBytesBuffer(req.file.buffer)) {
       res.status(400).json({ error: 'Uploaded file is not a valid JPG, PNG, or WEBP image.' });
       return;
     }
-    mediaPath = `/api/channels/${channel.id}/media/${req.file.filename}`;
+    mediaPath = await uploadPrivateChannelMedia(
+      req.file.buffer,
+      req.file.originalname,
+      channel.id
+    );
   }
 
   if (!content && !mediaPath) {
@@ -797,7 +820,7 @@ export async function postChannelMessage(req: Request, res: Response): Promise<v
   }
 
   if (content.length > 2000) {
-    if (mediaPath) deleteChannelMediaFile(channel.id, mediaPath);
+    if (mediaPath) await deleteChannelMedia(channel.id, mediaPath);
     res.status(400).json({ error: 'Message cannot exceed 2000 characters.' });
     return;
   }
@@ -846,7 +869,7 @@ export async function deleteChannelMessage(req: Request, res: Response): Promise
   }
 
   await query(`DELETE FROM channel_messages WHERE id = $1`, [messageId]);
-  deleteChannelMediaFile(channel.id, existing.media_path);
+  await deleteChannelMedia(channel.id, existing.media_path);
 
   emitToChannel(channel.id, 'channel_message_deleted', {
     channelId: channel.id,
@@ -855,7 +878,7 @@ export async function deleteChannelMessage(req: Request, res: Response): Promise
   res.status(200).json({ message: 'Message deleted.' });
 }
 
-export function serveChannelMedia(req: Request, res: Response): void {
+export async function serveChannelMedia(req: Request, res: Response): Promise<void> {
   const channelId = req.channel!.id;
   const filename = path.basename(String(req.params.filename || ''));
   if (!filename || filename === '.' || filename === '..') {
@@ -863,14 +886,29 @@ export function serveChannelMedia(req: Request, res: Response): void {
     return;
   }
 
-  const channelDir = path.join(PRIVATE_CHANNEL_UPLOADS_DIR, String(channelId));
-  const fullPath = path.join(channelDir, filename);
+  const expectedMediaPath = `/api/channels/${channelId}/media/${filename}`;
+  const messageRow = await queryOne<{ id: number }>(
+    `SELECT id FROM channel_messages WHERE channel_id = $1 AND media_path = $2 LIMIT 1`,
+    [channelId, expectedMediaPath]
+  );
 
-  if (!fullPath.startsWith(channelDir + path.sep) || !fs.existsSync(fullPath)) {
+  if (!messageRow) {
+    res.status(404).json({ error: 'Media not found.' });
+    return;
+  }
+
+  const loaded = await loadChannelMedia(channelId, filename);
+  if (!loaded) {
     res.status(404).json({ error: 'Media not found.' });
     return;
   }
 
   res.setHeader('Cache-Control', 'private, no-store');
-  res.sendFile(fullPath);
+  if (loaded.kind === 'local') {
+    res.sendFile(loaded.filePath);
+    return;
+  }
+
+  res.setHeader('Content-Type', loaded.contentType);
+  res.send(loaded.buffer);
 }

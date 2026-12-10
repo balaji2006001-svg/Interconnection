@@ -242,7 +242,7 @@ export function ProfilePage() {
       ) : !profile ? (
         <EmptyState
           title="User not found"
-          description="This user profile could not be found on the local network."
+          description="This user profile could not be found."
         />
       ) : (
         <div className="space-y-5">

@@ -252,7 +252,7 @@ export function FeedPage() {
           <div>
             <h1 className="text-xl font-bold tracking-tight">Home Feed</h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Live updates from everyone on your local Wi-Fi
+              Live updates from the Meshly community
             </p>
           </div>
           <button
@@ -378,8 +378,8 @@ export function FeedPage() {
           </div>
         ) : posts.length === 0 ? (
           <EmptyState
-            title="The local feed is quiet"
-            description="No posts have been shared on this Wi-Fi network yet. Publish the first update or photo above!"
+            title="The feed is quiet"
+            description="No posts have been shared yet. Publish the first update or photo above!"
             action={
               <Link
                 to="/create"

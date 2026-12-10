@@ -27,11 +27,11 @@ import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
 import { LoadingSpinner } from '../components/LoadingSpinner';
+import { ProtectedImage } from '../components/ProtectedImage';
 import { useAuth } from '../contexts/AuthContext';
 import { useSocket } from '../contexts/SocketContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
-import { apiUrl } from '../config/env';
 import { Channel, ChannelJoinRequest, ChannelMember, ChannelMessage } from '../types';
 import { copyToClipboard, formatRelativeTime } from '../utils/format';
 
@@ -837,8 +837,8 @@ export function ChannelDetailPage() {
 
                       {msg.media_path && (
                         <div className="rounded-xl overflow-hidden border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-950">
-                          <img
-                            src={apiUrl(msg.media_path)}
+                          <ProtectedImage
+                            src={msg.media_path}
                             alt="Channel attachment"
                             className="w-full max-h-96 object-contain"
                           />

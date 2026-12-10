@@ -10,7 +10,7 @@ import {
   Sun,
   Moon,
   LogOut,
-  Wifi,
+  Globe,
   WifiOff,
   Hash,
   Info,
@@ -66,7 +66,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                 : 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300'
             }`}
           >
-            {connected ? <Wifi className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
+            {connected ? <Globe className="w-3 h-3" /> : <WifiOff className="w-3 h-3" />}
             {onlineUsers.length}
           </span>
           <button
@@ -180,7 +180,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
           {children}
         </main>
 
-        {/* Desktop Right Sidebar (Online Users & LAN Status) */}
+        {/* Desktop Right Sidebar (Online Users) */}
         <aside className="hidden xl:block w-72 shrink-0 sticky top-0 h-screen py-6 pl-4 space-y-4">
           <div className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-4 shadow-sm">
             <div className="flex items-center justify-between mb-3">
@@ -190,7 +190,7 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     connected ? 'bg-emerald-500 animate-pulse' : 'bg-amber-500'
                   }`}
                 />
-                <h3 className="text-sm font-semibold">Online on Wi-Fi</h3>
+                <h3 className="text-sm font-semibold">Online now</h3>
               </div>
               <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-50 dark:bg-indigo-950/60 text-indigo-600 dark:text-indigo-300">
                 {onlineUsers.length}
@@ -233,16 +233,6 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
             >
               View all users →
             </Link>
-          </div>
-
-          <div className="bg-gradient-to-br from-blue-600/10 via-indigo-600/10 to-violet-600/10 border border-indigo-200/60 dark:border-indigo-800/50 rounded-2xl p-4">
-            <div className="flex items-center gap-2 text-indigo-700 dark:text-indigo-300 font-semibold text-sm">
-              <Wifi className="w-4 h-4" />
-              <span>Local Wi-Fi Mode</span>
-            </div>
-            <p className="text-xs text-slate-600 dark:text-slate-400 mt-1.5 leading-relaxed">
-              Running offline on your local network. All posts, photos, and messages stay on this host.
-            </p>
           </div>
         </aside>
       </div>

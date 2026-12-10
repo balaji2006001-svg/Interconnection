@@ -115,7 +115,7 @@ export function CreatePostPage() {
               onChange={(e) => setContent(e.target.value)}
               rows={5}
               maxLength={2000}
-              placeholder="What do you want to share with everyone on this Wi-Fi network?"
+              placeholder="What do you want to share with the Meshly community?"
               className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 p-3.5 text-sm sm:text-base focus:outline-none focus:ring-2 focus:ring-indigo-500 resize-y"
             />
             <div className="flex justify-end mt-1">

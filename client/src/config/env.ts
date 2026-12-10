@@ -9,10 +9,10 @@ const rawApiUrl = (import.meta.env.VITE_API_URL || DEFAULT_API_URL).trim();
 export const API_BASE_URL = (rawApiUrl || DEFAULT_API_URL).replace(/\/+$/, '');
 
 /**
- * Resolves a backend path (such as /api/... or /uploads/...) against API_BASE_URL.
+ * Resolves a backend API or asset path (such as /api/... or /uploads/...) against API_BASE_URL.
  * Leaves already-qualified URLs (http/https/blob/data) unchanged.
  */
-export function apiUrl(path: string): string {
+export function assetUrl(path: string): string {
   if (!path) return API_BASE_URL;
   if (/^(https?:|blob:|data:)/i.test(path)) {
     return path;
@@ -21,3 +21,4 @@ export function apiUrl(path: string): string {
   return `${API_BASE_URL}${normalizedPath}`;
 }
 
+export const apiUrl = assetUrl;

@@ -1,6 +1,6 @@
 import React from 'react';
 import { Link } from 'react-router-dom';
-import { ArrowLeft, Globe, Lock, ShieldCheck, Sparkles, Wifi, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Globe, Lock, ShieldCheck, Sparkles, RefreshCw } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Logo } from '../components/Logo';
 import { useAuth } from '../contexts/AuthContext';
@@ -73,7 +73,7 @@ export function AboutPage() {
             <h2 className="text-base font-bold">Built for everyday use</h2>
             <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
               <li className="flex items-center gap-2.5">
-                <Wifi className="w-4 h-4 text-[#1F7A7A] shrink-0" />
+                <Globe className="w-4 h-4 text-[#1F7A7A] shrink-0" />
                 <span>See who is online in real time</span>
               </li>
               <li className="flex items-center gap-2.5">

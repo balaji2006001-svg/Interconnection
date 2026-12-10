@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Sun,
@@ -6,18 +6,12 @@ import {
   Lock,
   User as UserIcon,
   LogOut,
-  Wifi,
-  Copy,
-  Check,
-  Shield,
 } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
-import { NetworkInfo } from '../types';
-import { copyToClipboard } from '../utils/format';
 
 export function SettingsPage() {
   const { user, setUser, logout } = useAuth();
@@ -35,14 +29,6 @@ export function SettingsPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
-
-  // LAN info
-  const [networkInfo, setNetworkInfo] = useState<NetworkInfo | null>(null);
-  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
-
-  useEffect(() => {
-    api.getNetworkInfo().then(setNetworkInfo).catch(() => setNetworkInfo(null));
-  }, []);
 
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -101,21 +87,13 @@ export function SettingsPage() {
     navigate('/login');
   };
 
-  const handleCopy = async (url: string) => {
-    if (await copyToClipboard(url)) {
-      setCopiedUrl(url);
-      showToast('URL copied!', 'success');
-      setTimeout(() => setCopiedUrl(null), 2000);
-    }
-  };
-
   return (
     <AppLayout>
       <div className="space-y-5">
         <div>
           <h1 className="text-xl font-bold tracking-tight">Settings</h1>
           <p className="text-xs text-slate-500 dark:text-slate-400">
-            Manage your account, appearance, security, and local Wi-Fi connection
+            Manage your account, appearance, and security
           </p>
         </div>
 
@@ -271,57 +249,6 @@ export function SettingsPage() {
               {savingPassword ? 'Updating...' : 'Update Password'}
             </button>
           </form>
-        </section>
-
-        {/* Local Network Access Info */}
-        <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
-          <h2 className="text-sm font-bold flex items-center gap-2">
-            <Wifi className="w-4 h-4 text-emerald-500" />
-            Local Wi-Fi / Hotspot Addresses
-          </h2>
-          {networkInfo && networkInfo.addresses.length > 0 ? (
-            <div className="space-y-2">
-              {networkInfo.addresses.map((addr) => (
-                <div
-                  key={`${addr.interfaceName}-${addr.address}`}
-                  className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/70"
-                >
-                  <div className="min-w-0">
-                    <p className="text-xs font-mono font-semibold text-indigo-600 dark:text-indigo-400 truncate">
-                      {addr.url}
-                    </p>
-                    <p className="text-[11px] text-slate-500 truncate">{addr.interfaceName}</p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => handleCopy(addr.url)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-medium bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shrink-0"
-                  >
-                    {copiedUrl === addr.url ? (
-                      <>
-                        <Check className="w-3.5 h-3.5 text-emerald-500" /> Copied
-                      </>
-                    ) : (
-                      <>
-                        <Copy className="w-3.5 h-3.5" /> Copy
-                      </>
-                    )}
-                  </button>
-                </div>
-              ))}
-            </div>
-          ) : (
-            <p className="text-xs text-slate-500 dark:text-slate-400">
-              Share your host computer&apos;s IPv4 address on port {networkInfo?.port ?? 3000}.
-            </p>
-          )}
-          <div className="flex items-start gap-2 text-xs text-slate-500 dark:text-slate-400 pt-1">
-            <Shield className="w-4 h-4 shrink-0 mt-0.5 text-slate-400" />
-            <span>
-              If phones cannot connect, ensure Windows Firewall allows port {networkInfo?.port ?? 3000} and
-              that your Wi-Fi router or hotspot does not have AP/Client Isolation enabled.
-            </span>
-          </div>
         </section>
 
         {/* About & Privacy */}

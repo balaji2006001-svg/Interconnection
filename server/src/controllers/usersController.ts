@@ -3,7 +3,11 @@ import { query, queryAll, queryOne } from '../database/db';
 import { emitToAll, getOnlineUserIds, getOnlineUsersList, isUserOnline } from '../socket/socketManager';
 import { listPosts } from '../services/postService';
 import { createNotification } from '../services/notificationService';
-import { deleteUploadedFile, verifyImageMagicBytes } from '../middleware/upload';
+import {
+  deletePublicMedia,
+  uploadPublicImage,
+  verifyImageMagicBytesBuffer,
+} from '../services/mediaStorageService';
 import { parsePositiveInt, sanitizeText } from '../utils/validation';
 
 interface UserListRow {
@@ -141,13 +145,11 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
   const bio = req.body.bio !== undefined ? sanitizeText(req.body.bio) : user.bio;
 
   if (fullName.length < 2 || fullName.length > 60) {
-    if (req.file) deleteUploadedFile(req.file.filename);
     res.status(400).json({ error: 'Full name must be between 2 and 60 characters.' });
     return;
   }
 
   if (bio.length > 300) {
-    if (req.file) deleteUploadedFile(req.file.filename);
     res.status(400).json({ error: 'Bio cannot exceed 300 characters.' });
     return;
   }
@@ -155,12 +157,15 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
   let newProfileImage = user.profile_image;
 
   if (req.file) {
-    if (!verifyImageMagicBytes(req.file.path)) {
-      deleteUploadedFile(req.file.filename);
+    if (!verifyImageMagicBytesBuffer(req.file.buffer)) {
       res.status(400).json({ error: 'Uploaded file is not a valid JPG, PNG, or WEBP image.' });
       return;
     }
-    newProfileImage = `/uploads/${req.file.filename}`;
+    newProfileImage = await uploadPublicImage(
+      req.file.buffer,
+      req.file.originalname,
+      'meshly/avatars'
+    );
   } else if (req.body.remove_avatar === 'true' || req.body.remove_avatar === true) {
     newProfileImage = null;
   }
@@ -177,7 +182,7 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
     user.profile_image &&
     user.profile_image !== newProfileImage
   ) {
-    deleteUploadedFile(user.profile_image);
+    await deletePublicMedia(user.profile_image);
   }
 
   const updated = await queryOne<{
