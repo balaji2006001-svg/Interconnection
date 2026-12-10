@@ -1,6 +1,16 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { Heart, MessageCircle, UserPlus, CheckCheck, Lock, CheckCircle2, XCircle } from 'lucide-react';
+import {
+  Heart,
+  MessageCircle,
+  UserPlus,
+  UserCheck,
+  CheckCheck,
+  Lock,
+  CheckCircle2,
+  XCircle,
+  ChevronRight,
+} from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { EmptyState } from '../components/EmptyState';
@@ -12,7 +22,7 @@ import { NotificationItem } from '../types';
 import { formatRelativeTime } from '../utils/format';
 
 export function NotificationsPage() {
-  const { socket, setUnreadNotifications } = useSocket();
+  const { socket, setUnreadNotifications, pendingFollowRequests } = useSocket();
   const { showToast } = useToast();
   const [notifications, setNotifications] = useState<NotificationItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -121,13 +131,40 @@ export function NotificationsPage() {
             <button
               type="button"
               onClick={handleMarkAllRead}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#1F7A7A]/10 text-[#1F7A7A] dark:text-teal-300 hover:bg-[#1F7A7A]/20"
             >
               <CheckCheck className="w-4 h-4" />
               Mark all read
             </button>
           )}
         </div>
+
+        <Link
+          to="/follow-requests"
+          className="flex items-center justify-between gap-3 p-4 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 hover:border-[#1F7A7A]/40 transition-colors shadow-xs"
+        >
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-full bg-[#1F7A7A]/10 text-[#1F7A7A] dark:text-teal-300 flex items-center justify-center shrink-0">
+              <UserPlus className="w-5 h-5" />
+            </div>
+            <div>
+              <p className="text-sm font-semibold">Follow Requests</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {pendingFollowRequests > 0
+                  ? `${pendingFollowRequests} pending request${pendingFollowRequests === 1 ? '' : 's'} waiting for review`
+                  : 'Review people asking to follow you'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            {pendingFollowRequests > 0 && (
+              <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-[#1F7A7A] text-white">
+                {pendingFollowRequests}
+              </span>
+            )}
+            <ChevronRight className="w-4 h-4 text-slate-400" />
+          </div>
+        </Link>
 
         {loading ? (
           <LoadingSpinner label="Loading notifications..." />
@@ -140,29 +177,33 @@ export function NotificationsPage() {
           <div className="space-y-2.5">
             {notifications.map((notif) => {
               const targetUrl =
-                notif.type === 'channel_join_request' || notif.type === 'channel_join_approved'
-                  ? notif.channel_id
-                    ? `/channels/${notif.channel_id}`
-                    : '/channels'
-                  : notif.type === 'channel_join_rejected'
-                    ? '/channels'
-                    : notif.type === 'follow' || !notif.post_id
-                      ? `/users/${notif.sender_id}`
-                      : `/posts/${notif.post_id}`;
+                notif.type === 'follow_request'
+                  ? '/follow-requests'
+                  : notif.type === 'channel_join_request' || notif.type === 'channel_join_approved'
+                    ? notif.channel_id
+                      ? `/channels/${notif.channel_id}`
+                      : '/channels'
+                    : notif.type === 'channel_join_rejected'
+                      ? '/channels'
+                      : notif.type === 'follow' || notif.type === 'follow_accepted' || !notif.post_id
+                        ? `/users/${notif.sender_id}`
+                        : `/posts/${notif.post_id}`;
 
               const icon =
                 notif.type === 'like' ? (
                   <Heart className="w-4 h-4 text-rose-500 fill-current" />
                 ) : notif.type === 'comment' ? (
-                  <MessageCircle className="w-4 h-4 text-indigo-500" />
+                  <MessageCircle className="w-4 h-4 text-[#1F7A7A]" />
                 ) : notif.type === 'channel_join_request' ? (
                   <Lock className="w-4 h-4 text-amber-500" />
                 ) : notif.type === 'channel_join_approved' ? (
                   <CheckCircle2 className="w-4 h-4 text-emerald-500" />
                 ) : notif.type === 'channel_join_rejected' ? (
                   <XCircle className="w-4 h-4 text-rose-500" />
+                ) : notif.type === 'follow_accepted' ? (
+                  <UserCheck className="w-4 h-4 text-emerald-500" />
                 ) : (
-                  <UserPlus className="w-4 h-4 text-emerald-500" />
+                  <UserPlus className="w-4 h-4 text-[#1F7A7A]" />
                 );
 
               const label =
@@ -170,13 +211,17 @@ export function NotificationsPage() {
                   ? 'liked your post'
                   : notif.type === 'comment'
                     ? 'commented on your post'
-                    : notif.type === 'channel_join_request'
-                      ? `requested to join ${notif.channel_name || 'your private channel'}`
-                      : notif.type === 'channel_join_approved'
-                        ? `approved your request to join ${notif.channel_name || 'the private channel'}`
-                        : notif.type === 'channel_join_rejected'
-                          ? 'declined your request to join a private channel'
-                          : 'started following you';
+                    : notif.type === 'follow_request'
+                      ? 'requested to follow you'
+                      : notif.type === 'follow_accepted'
+                        ? 'accepted your follow request'
+                        : notif.type === 'channel_join_request'
+                          ? `requested to join ${notif.channel_name || 'your private channel'}`
+                          : notif.type === 'channel_join_approved'
+                            ? `approved your request to join ${notif.channel_name || 'the private channel'}`
+                            : notif.type === 'channel_join_rejected'
+                              ? 'declined your request to join a private channel'
+                              : 'started following you';
 
               return (
                 <Link

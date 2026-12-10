@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { ImagePlus, Send, X, Maximize2, RefreshCw } from 'lucide-react';
+import { ImagePlus, Send, X, Maximize2, RefreshCw, Search } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
 import { Avatar } from '../components/Avatar';
 import { PostCard } from '../components/PostCard';
@@ -16,7 +16,7 @@ const ALLOWED_TYPES = ['image/jpeg', 'image/jpg', 'image/png', 'image/webp'];
 
 export function FeedPage() {
   const { user } = useAuth();
-  const { socket, onlineUsers } = useSocket();
+  const { socket } = useSocket();
   const { showToast } = useToast();
 
   const [posts, setPosts] = useState<Post[]>([]);
@@ -266,40 +266,6 @@ export function FeedPage() {
           </button>
         </div>
 
-        {/* Mobile / Tablet Online Users Strip */}
-        {onlineUsers.length > 0 && (
-          <div className="xl:hidden bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-3.5 shadow-sm">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                Online Now ({onlineUsers.length})
-              </span>
-              <Link to="/users" className="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                See all
-              </Link>
-            </div>
-            <div className="flex items-center gap-3 overflow-x-auto pb-1">
-              {onlineUsers.map((onlineUser) => (
-                <Link
-                  key={onlineUser.id}
-                  to={`/users/${onlineUser.id}`}
-                  className="flex flex-col items-center gap-1 shrink-0 w-14"
-                >
-                  <Avatar
-                    name={onlineUser.full_name}
-                    src={onlineUser.profile_image}
-                    size="sm"
-                    isOnline={true}
-                  />
-                  <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate w-full text-center">
-                    {onlineUser.username}
-                  </span>
-                </Link>
-              ))}
-            </div>
-          </div>
-        )}
-
         {/* Quick Post Composer */}
         <form
           onSubmit={handleQuickPost}
@@ -378,14 +344,15 @@ export function FeedPage() {
           </div>
         ) : posts.length === 0 ? (
           <EmptyState
-            title="The feed is quiet"
-            description="No posts have been shared yet. Publish the first update or photo above!"
+            title="Your feed is empty"
+            description="Follow people to see their posts here, or publish your own update above."
             action={
               <Link
-                to="/create"
-                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-gradient-to-r from-blue-600 to-violet-600 text-white"
+                to="/search"
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold bg-[#1F7A7A] hover:bg-[#196565] text-white"
               >
-                Create First Post
+                <Search className="w-4 h-4" />
+                Find People
               </Link>
             }
           />

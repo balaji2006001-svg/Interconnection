@@ -70,19 +70,19 @@ export function AboutPage() {
           </div>
 
           <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
-            <h2 className="text-base font-bold">Built for everyday use</h2>
+            <h2 className="text-base font-bold">Built for everyday privacy</h2>
             <ul className="space-y-2.5 text-sm text-slate-600 dark:text-slate-300">
               <li className="flex items-center gap-2.5">
-                <Globe className="w-4 h-4 text-[#1F7A7A] shrink-0" />
-                <span>See who is online in real time</span>
+                <Lock className="w-4 h-4 text-[#1F7A7A] shrink-0" />
+                <span>Private accounts by default with approve-only follow requests</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <Sparkles className="w-4 h-4 text-[#1F7A7A] shrink-0" />
-                <span>Share photos and write longer posts in the full editor</span>
+                <span>Share photos and updates only with your followers and channels</span>
               </li>
               <li className="flex items-center gap-2.5">
                 <RefreshCw className="w-4 h-4 text-[#1F7A7A] shrink-0" />
-                <span>Stay up to date automatically, with no manual refresh</span>
+                <span>Activity status, direct messaging, and blocking enforced on our servers</span>
               </li>
             </ul>
           </div>

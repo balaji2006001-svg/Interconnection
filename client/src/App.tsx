@@ -13,7 +13,8 @@ import { FeedPage } from './pages/FeedPage';
 import { CreatePostPage } from './pages/CreatePostPage';
 import { PostDetailPage } from './pages/PostDetailPage';
 import { ProfilePage } from './pages/ProfilePage';
-import { ConnectedUsersPage } from './pages/ConnectedUsersPage';
+import { SearchPage } from './pages/SearchPage';
+import { FollowRequestsPage } from './pages/FollowRequestsPage';
 import { NotificationsPage } from './pages/NotificationsPage';
 import { SettingsPage } from './pages/SettingsPage';
 import { ChannelsPage } from './pages/ChannelsPage';
@@ -112,13 +113,22 @@ function AppRoutes() {
         }
       />
       <Route
-        path="/users"
+        path="/search"
         element={
           <ProtectedRoute>
-            <ConnectedUsersPage />
+            <SearchPage />
           </ProtectedRoute>
         }
       />
+      <Route
+        path="/follow-requests"
+        element={
+          <ProtectedRoute>
+            <FollowRequestsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route path="/users" element={<Navigate to="/search" replace />} />
       <Route
         path="/users/:id"
         element={

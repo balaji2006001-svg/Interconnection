@@ -7,7 +7,8 @@ import {
   listPosts,
 } from '../services/postService';
 import { createNotification } from '../services/notificationService';
-import { emitToAll } from '../socket/socketManager';
+import { emitPostEvent } from '../socket/socketManager';
+import { canViewUserContent } from '../services/privacyService';
 import {
   deletePublicMedia,
   uploadPublicImage,
@@ -44,7 +45,15 @@ export async function getSinglePost(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const comments = await listCommentsForPost(postId);
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private. Follow to see their posts.',
+    });
+    return;
+  }
+
+  const comments = await listCommentsForPost(postId, req.user!.id);
   res.status(200).json({ post, comments });
 }
 
@@ -85,7 +94,7 @@ export async function createPost(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  emitToAll('new_post', { ...post, liked_by_me: false });
+  void emitPostEvent(user.id, 'new_post', { ...post, liked_by_me: false });
 
   res.status(201).json({ post });
 }
@@ -129,7 +138,7 @@ export async function updatePost(req: Request, res: Response): Promise<void> {
   ]);
 
   const updated = await getPostById(postId, req.user!.id);
-  emitToAll('post_updated', {
+  void emitPostEvent(existing.user_id, 'post_updated', {
     id: postId,
     content: updated?.content ?? content,
     updated_at: updated?.updated_at ?? new Date().toISOString(),
@@ -163,7 +172,7 @@ export async function deletePost(req: Request, res: Response): Promise<void> {
   await query(`DELETE FROM posts WHERE id = $1`, [postId]);
   await deletePublicMedia(existing.image_path);
 
-  emitToAll('post_deleted', { postId });
+  void emitPostEvent(existing.user_id, 'post_deleted', { postId });
   res.status(200).json({ message: 'Post deleted.' });
 }
 
@@ -181,6 +190,14 @@ export async function likePost(req: Request, res: Response): Promise<void> {
 
   if (!post) {
     res.status(404).json({ error: 'Post not found.' });
+    return;
+  }
+
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private. Follow to interact with posts.',
+    });
     return;
   }
 
@@ -203,7 +220,7 @@ export async function likePost(req: Request, res: Response): Promise<void> {
       postId,
     });
 
-    emitToAll('post_liked', {
+    void emitPostEvent(post.user_id, 'post_liked', {
       postId,
       userId: req.user!.id,
       likesCount,
@@ -224,9 +241,20 @@ export async function unlikePost(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const post = await queryOne<{ id: number }>(`SELECT id FROM posts WHERE id = $1`, [postId]);
+  const post = await queryOne<{ id: number; user_id: number }>(
+    `SELECT id, user_id FROM posts WHERE id = $1`,
+    [postId]
+  );
   if (!post) {
     res.status(404).json({ error: 'Post not found.' });
+    return;
+  }
+
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private.',
+    });
     return;
   }
 
@@ -242,7 +270,7 @@ export async function unlikePost(req: Request, res: Response): Promise<void> {
   const likesCount = countRow?.count ?? 0;
 
   if ((info.rowCount ?? 0) > 0) {
-    emitToAll('post_unliked', {
+    void emitPostEvent(post.user_id, 'post_unliked', {
       postId,
       userId: req.user!.id,
       likesCount,
@@ -263,13 +291,24 @@ export async function getComments(req: Request, res: Response): Promise<void> {
     return;
   }
 
-  const post = await queryOne<{ id: number }>(`SELECT id FROM posts WHERE id = $1`, [postId]);
+  const post = await queryOne<{ id: number; user_id: number }>(
+    `SELECT id, user_id FROM posts WHERE id = $1`,
+    [postId]
+  );
   if (!post) {
     res.status(404).json({ error: 'Post not found.' });
     return;
   }
 
-  const comments = await listCommentsForPost(postId);
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private. Follow to view comments.',
+    });
+    return;
+  }
+
+  const comments = await listCommentsForPost(postId, req.user!.id);
   res.status(200).json({ comments });
 }
 
@@ -287,6 +326,14 @@ export async function addComment(req: Request, res: Response): Promise<void> {
 
   if (!post) {
     res.status(404).json({ error: 'Post not found.' });
+    return;
+  }
+
+  const access = await canViewUserContent(req.user!.id, post.user_id);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'Post not found.' : 'This account is private. Follow to comment.',
+    });
     return;
   }
 
@@ -323,7 +370,7 @@ export async function addComment(req: Request, res: Response): Promise<void> {
       postId,
     });
 
-    emitToAll('new_comment', {
+    void emitPostEvent(post.user_id, 'new_comment', {
       postId,
       comment,
       commentsCount,
@@ -340,8 +387,16 @@ export async function deleteComment(req: Request, res: Response): Promise<void> 
     return;
   }
 
-  const existing = await queryOne<{ id: number; user_id: number; post_id: number }>(
-    `SELECT id, user_id, post_id FROM comments WHERE id = $1`,
+  const existing = await queryOne<{
+    id: number;
+    user_id: number;
+    post_id: number;
+    post_owner_id: number;
+  }>(
+    `SELECT c.id, c.user_id, c.post_id, p.user_id AS post_owner_id
+     FROM comments c
+     JOIN posts p ON p.id = c.post_id
+     WHERE c.id = $1`,
     [commentId]
   );
 
@@ -363,7 +418,7 @@ export async function deleteComment(req: Request, res: Response): Promise<void> 
   );
   const commentsCount = countRow?.count ?? 0;
 
-  emitToAll('comment_deleted', {
+  void emitPostEvent(existing.post_owner_id, 'comment_deleted', {
     postId: existing.post_id,
     commentId,
     commentsCount,

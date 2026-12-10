@@ -134,6 +134,75 @@ export async function initializeDatabase(): Promise<void> {
 
   try {
     await directPool.query(schemaSql);
+
+    // Safe non-destructive Phase 1 migrations for existing production Neon databases
+    await directPool.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM information_schema.columns
+          WHERE table_name = 'users' AND column_name = 'is_private'
+        ) THEN
+          ALTER TABLE users ADD COLUMN is_private BOOLEAN NOT NULL DEFAULT FALSE;
+          ALTER TABLE users ALTER COLUMN is_private SET DEFAULT TRUE;
+        END IF;
+      END $$;
+    `);
+
+    await directPool.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS show_activity_status BOOLEAN NOT NULL DEFAULT TRUE`
+    );
+    await directPool.query(
+      `ALTER TABLE users ADD COLUMN IF NOT EXISTS last_active_at TIMESTAMPTZ DEFAULT NULL`
+    );
+    await directPool.query(
+      `ALTER TABLE follows ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'accepted'`
+    );
+    await directPool.query(`
+      DO $$
+      BEGIN
+        IF NOT EXISTS (
+          SELECT 1
+          FROM pg_constraint
+          WHERE conrelid = 'follows'::regclass AND conname = 'follows_status_check'
+        ) THEN
+          ALTER TABLE follows
+          ADD CONSTRAINT follows_status_check CHECK (status IN ('pending', 'accepted'));
+        END IF;
+      END $$;
+    `);
+    await directPool.query(`
+      DO $$
+      DECLARE
+        constraint_rec RECORD;
+      BEGIN
+        FOR constraint_rec IN
+          SELECT conname
+          FROM pg_constraint
+          WHERE conrelid = 'notifications'::regclass
+            AND contype = 'c'
+            AND pg_get_constraintdef(oid) LIKE '%type%'
+        LOOP
+          EXECUTE format('ALTER TABLE notifications DROP CONSTRAINT %I', constraint_rec.conname);
+        END LOOP;
+
+        ALTER TABLE notifications
+        ADD CONSTRAINT notifications_type_check CHECK (
+          type IN (
+            'like',
+            'comment',
+            'follow',
+            'follow_request',
+            'follow_accepted',
+            'channel_join_request',
+            'channel_join_approved',
+            'channel_join_rejected'
+          )
+        );
+      END $$;
+    `);
+
     await directPool.query(`DELETE FROM sessions WHERE expires_at <= NOW()`);
   } finally {
     await directPool.end();

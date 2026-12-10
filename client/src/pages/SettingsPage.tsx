@@ -1,17 +1,22 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   Sun,
   Moon,
   Lock,
+  Shield,
+  Eye,
+  Ban,
   User as UserIcon,
   LogOut,
 } from 'lucide-react';
 import { AppLayout } from '../components/AppLayout';
+import { Avatar } from '../components/Avatar';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useToast } from '../contexts/ToastContext';
 import { api } from '../services/api';
+import { BlockedUserItem } from '../types';
 
 export function SettingsPage() {
   const { user, setUser, logout } = useAuth();
@@ -29,6 +34,58 @@ export function SettingsPage() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmNewPassword, setConfirmNewPassword] = useState('');
   const [savingPassword, setSavingPassword] = useState(false);
+
+  // Privacy & blocked accounts
+  const [isPrivate, setIsPrivate] = useState(Boolean(user?.is_private ?? true));
+  const [showActivityStatus, setShowActivityStatus] = useState(
+    Boolean(user?.show_activity_status ?? true)
+  );
+  const [savingPrivacy, setSavingPrivacy] = useState(false);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedUserItem[]>([]);
+
+  useEffect(() => {
+    setIsPrivate(Boolean(user?.is_private ?? true));
+    setShowActivityStatus(Boolean(user?.show_activity_status ?? true));
+  }, [user?.is_private, user?.show_activity_status]);
+
+  useEffect(() => {
+    api
+      .getBlockedUsers()
+      .then((res) => setBlockedUsers(res.users))
+      .catch(() => setBlockedUsers([]));
+  }, []);
+
+  const handleTogglePrivacy = async (field: 'is_private' | 'show_activity_status') => {
+    const nextPrivate = field === 'is_private' ? !isPrivate : isPrivate;
+    const nextActivity =
+      field === 'show_activity_status' ? !showActivityStatus : showActivityStatus;
+
+    setSavingPrivacy(true);
+    try {
+      const res = await api.updatePrivacySettings({
+        is_private: nextPrivate,
+        show_activity_status: nextActivity,
+      });
+      setUser(res.user);
+      setIsPrivate(Boolean(res.user.is_private));
+      setShowActivityStatus(Boolean(res.user.show_activity_status));
+      showToast('Privacy settings updated.', 'success');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Failed to update privacy settings.', 'error');
+    } finally {
+      setSavingPrivacy(false);
+    }
+  };
+
+  const handleUnblock = async (targetId: number, username: string) => {
+    try {
+      await api.unblockUser(targetId);
+      setBlockedUsers((prev) => prev.filter((u) => u.id !== targetId));
+      showToast(`Unblocked @${username}.`, 'info');
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not unblock user.', 'error');
+    }
+  };
 
   const handleProfileSave = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -192,6 +249,109 @@ export function SettingsPage() {
               {savingProfile ? 'Saving...' : 'Save Profile'}
             </button>
           </form>
+        </section>
+
+        {/* Account Privacy & Activity Status */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-4">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Shield className="w-4 h-4 text-[#1F7A7A]" />
+            Account Privacy &amp; Activity
+          </h2>
+
+          <div className="space-y-3">
+            <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold flex items-center gap-1.5">
+                  <Lock className="w-3.5 h-3.5 text-[#1F7A7A]" />
+                  Private account
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  When enabled, only approved followers can view your posts, likes, comments, and followers.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={isPrivate}
+                disabled={savingPrivacy}
+                onClick={() => handleTogglePrivacy('is_private')}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  isPrivate ? 'bg-[#1F7A7A]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    isPrivate ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <div className="flex items-center justify-between gap-4 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold flex items-center gap-1.5">
+                  <Eye className="w-3.5 h-3.5 text-[#1F7A7A]" />
+                  Show activity status
+                </p>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Allow accepted connections to see when you are online or last active.
+                </p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={showActivityStatus}
+                disabled={savingPrivacy}
+                onClick={() => handleTogglePrivacy('show_activity_status')}
+                className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
+                  showActivityStatus ? 'bg-[#1F7A7A]' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white transition-transform ${
+                    showActivityStatus ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+          </div>
+        </section>
+
+        {/* Blocked Accounts */}
+        <section className="bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl p-5 shadow-sm space-y-3">
+          <h2 className="text-sm font-bold flex items-center gap-2">
+            <Ban className="w-4 h-4 text-rose-500" />
+            Blocked Accounts
+          </h2>
+          {blockedUsers.length === 0 ? (
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              You have not blocked anyone.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              {blockedUsers.map((person) => (
+                <div
+                  key={person.id}
+                  className="flex items-center justify-between gap-3 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Avatar name={person.full_name} src={person.profile_image} size="sm" />
+                    <div className="min-w-0">
+                      <p className="text-sm font-semibold truncate">{person.full_name}</p>
+                      <p className="text-xs text-slate-500 truncate">@{person.username}</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleUnblock(person.id, person.username)}
+                    className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-[#1F7A7A]"
+                  >
+                    Unblock
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
         </section>
 
         {/* Change Password */}

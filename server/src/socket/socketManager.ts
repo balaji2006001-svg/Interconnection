@@ -3,7 +3,13 @@ import { Server as SocketIOServer, Socket } from 'socket.io';
 import { parse as parseCookie } from 'cookie';
 import { SESSION_COOKIE_NAME, isOriginAllowed } from '../config/env';
 import { getUserBySessionId } from '../middleware/auth';
-import { queryAll, queryOne } from '../database/db';
+import { query, queryOne } from '../database/db';
+import {
+  canViewActivityStatus,
+  getAcceptedConnectionIds,
+  getBlockedUserIds,
+  getPostSocketAudience,
+} from '../services/privacyService';
 import { PublicUser } from '../types';
 
 interface AuthenticatedSocket extends Socket {
@@ -52,32 +58,25 @@ export function isUserOnline(userId: number): boolean {
   return Boolean(sockets && sockets.size > 0);
 }
 
-export async function getOnlineUsersList(): Promise<OnlineUserSummary[]> {
-  const onlineIds = getOnlineUserIds();
-  if (onlineIds.length === 0) return [];
-
-  const rows = await queryAll<{
-    id: number;
-    full_name: string;
-    username: string;
-    profile_image: string | null;
-    bio: string;
-    created_at: string;
-  }>(
-    `SELECT id, full_name, username, profile_image, bio, created_at
-     FROM users
-     WHERE id = ANY($1::int[])
-     ORDER BY full_name ASC`,
-    [onlineIds]
-  );
-
-  return rows.map((row) => ({ ...row, is_online: true as const }));
-}
-
-async function broadcastOnlineUsersSync(): Promise<void> {
+export async function notifyAcceptedConnectionsPresence(
+  userId: number,
+  isOnline: boolean
+): Promise<void> {
   if (!ioInstance) return;
-  const users = await getOnlineUsersList();
-  ioInstance.emit('online_users_sync', { users });
+  try {
+    const connectionIds = await getAcceptedConnectionIds(userId);
+    for (const targetId of connectionIds) {
+      if (await canViewActivityStatus(targetId, userId)) {
+        emitToUser(targetId, isOnline ? 'connection_online' : 'connection_offline', {
+          userId,
+          is_online: isOnline,
+          last_active_at: new Date().toISOString(),
+        });
+      }
+    }
+  } catch (err) {
+    console.error('[Socket] Error notifying connection presence:', err);
+  }
 }
 
 export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
@@ -151,26 +150,9 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
     }
     sockets.add(socket.id);
 
-    try {
-      const onlineList = await getOnlineUsersList();
-      socket.emit('online_users_sync', { users: onlineList });
-
-      if (wasOffline) {
-        io.emit('user_online', {
-          user: {
-            id: user.id,
-            full_name: user.full_name,
-            username: user.username,
-            profile_image: user.profile_image,
-            bio: user.bio,
-            created_at: user.created_at,
-            is_online: true,
-          },
-        });
-        io.emit('online_users_sync', { users: onlineList });
-      }
-    } catch (err) {
-      console.error('[Socket] Error syncing online users:', err);
+    if (wasOffline) {
+      void query(`UPDATE users SET last_active_at = NOW() WHERE id = $1`, [user.id]).catch(() => {});
+      void notifyAcceptedConnectionsPresence(user.id, true);
     }
 
     socket.on('join_channel', async (payload: { channelId?: unknown }) => {
@@ -221,8 +203,8 @@ export function initializeSocketIO(httpServer: HttpServer): SocketIOServer {
         current.delete(socket.id);
         if (current.size === 0) {
           onlineUserSockets.delete(user.id);
-          io.emit('user_offline', { userId: user.id });
-          void broadcastOnlineUsersSync();
+          void query(`UPDATE users SET last_active_at = NOW() WHERE id = $1`, [user.id]).catch(() => {});
+          void notifyAcceptedConnectionsPresence(user.id, false);
         }
       }
     });
@@ -270,4 +252,52 @@ export function evictUserFromChannelRoom(channelId: number, userId: number): voi
     }
   }
   ioInstance.to(`user:${userId}`).emit('channel_removed', { channelId });
+}
+
+export async function emitPostEvent(
+  authorId: number,
+  event: string,
+  payload: unknown
+): Promise<void> {
+  if (!ioInstance) return;
+  try {
+    const audience = await getPostSocketAudience(authorId);
+    if (audience.isPrivate) {
+      for (const viewerId of audience.allowedUserIds) {
+        emitToUser(viewerId, event, payload);
+      }
+      return;
+    }
+
+    const blockedSet = new Set(audience.blockedUserIds);
+    for (const socket of ioInstance.sockets.sockets.values()) {
+      const authSocket = socket as AuthenticatedSocket;
+      const uid = authSocket.data.user?.id;
+      if (uid && !blockedSet.has(uid)) {
+        socket.emit(event, payload);
+      }
+    }
+  } catch (err) {
+    console.error(`[Socket] Error emitting ${event}:`, err);
+  }
+}
+
+export async function emitToNonBlockedUsers(
+  actorId: number,
+  event: string,
+  payload: unknown
+): Promise<void> {
+  if (!ioInstance) return;
+  try {
+    const blockedSet = new Set(await getBlockedUserIds(actorId));
+    for (const socket of ioInstance.sockets.sockets.values()) {
+      const authSocket = socket as AuthenticatedSocket;
+      const uid = authSocket.data.user?.id;
+      if (uid && !blockedSet.has(uid)) {
+        socket.emit(event, payload);
+      }
+    }
+  } catch (err) {
+    console.error(`[Socket] Error emitting ${event}:`, err);
+  }
 }

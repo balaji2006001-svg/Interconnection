@@ -8,6 +8,9 @@ export interface PublicUser {
   email: string;
   profile_image: string | null;
   bio: string;
+  is_private: boolean;
+  show_activity_status: boolean;
+  last_active_at: string | null;
   created_at: string;
 }
 

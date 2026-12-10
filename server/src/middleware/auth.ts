@@ -22,6 +22,9 @@ export async function getUserBySessionId(sessionId: string): Promise<PublicUser 
       u.email,
       u.profile_image,
       u.bio,
+      u.is_private,
+      u.show_activity_status,
+      u.last_active_at,
       u.created_at
     FROM sessions s
     JOIN users u ON u.id = s.user_id
@@ -38,6 +41,9 @@ export async function getUserBySessionId(sessionId: string): Promise<PublicUser 
     email: row.email,
     profile_image: row.profile_image,
     bio: row.bio,
+    is_private: Boolean(row.is_private),
+    show_activity_status: Boolean(row.show_activity_status),
+    last_active_at: row.last_active_at ?? null,
     created_at: row.created_at,
   };
 }

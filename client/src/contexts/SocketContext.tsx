@@ -1,43 +1,39 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
 import { useAuth } from './AuthContext';
 import { useToast } from './ToastContext';
 import { api, getAuthToken } from '../services/api';
 import { API_BASE_URL } from '../config/env';
-import { NotificationItem, UserCard } from '../types';
+import { NotificationItem } from '../types';
 
 interface SocketContextValue {
   socket: Socket | null;
   connected: boolean;
-  onlineUsers: UserCard[];
   onlineUserIds: Set<number>;
   unreadNotifications: number;
   setUnreadNotifications: React.Dispatch<React.SetStateAction<number>>;
-  refreshOnlineUsers: () => Promise<void>;
+  pendingFollowRequests: number;
+  refreshCounts: () => Promise<void>;
 }
 
 const SocketContext = createContext<SocketContextValue | undefined>(undefined);
-
-function deduplicateUsers(users: UserCard[]): UserCard[] {
-  const map = new Map<number, UserCard>();
-  for (const u of users) {
-    map.set(u.id, { ...u, is_online: true });
-  }
-  return Array.from(map.values());
-}
 
 export function SocketProvider({ children }: { children: React.ReactNode }) {
   const { user } = useAuth();
   const { showToast } = useToast();
   const [socket, setSocket] = useState<Socket | null>(null);
   const [connected, setConnected] = useState(false);
-  const [onlineUsers, setOnlineUsers] = useState<UserCard[]>([]);
+  const [onlineUserIds, setOnlineUserIds] = useState<Set<number>>(new Set());
   const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [pendingFollowRequests, setPendingFollowRequests] = useState(0);
 
-  const refreshOnlineUsers = useCallback(async () => {
+  const refreshCounts = useCallback(async () => {
     try {
-      const res = await api.getOnlineUsers();
-      setOnlineUsers(deduplicateUsers(res.users));
+      const notifRes = await api.getNotifications();
+      setUnreadNotifications(notifRes.unreadCount);
+      if (typeof notifRes.pendingRequestsCount === 'number') {
+        setPendingFollowRequests(notifRes.pendingRequestsCount);
+      }
     } catch {
       // ignore when offline or unauthenticated
     }
@@ -47,8 +43,9 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
     if (!user) {
       setSocket(null);
       setConnected(false);
-      setOnlineUsers([]);
+      setOnlineUserIds(new Set());
       setUnreadNotifications(0);
+      setPendingFollowRequests(0);
       return;
     }
 
@@ -64,45 +61,43 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
 
     setSocket(newSocket);
 
-    const loadInitialState = async () => {
-      try {
-        const [onlineRes, notifRes] = await Promise.all([
-          api.getOnlineUsers(),
-          api.getNotifications(),
-        ]);
-        setOnlineUsers(deduplicateUsers(onlineRes.users));
-        setUnreadNotifications(notifRes.unreadCount);
-      } catch {
-        // Ignore transient startup errors
-      }
-    };
-
     newSocket.on('connect', () => {
       setConnected(true);
-      loadInitialState();
+      void refreshCounts();
     });
 
     newSocket.on('disconnect', () => {
       setConnected(false);
     });
 
-    newSocket.on('online_users_sync', (payload: { users: UserCard[] }) => {
-      if (Array.isArray(payload?.users)) {
-        setOnlineUsers(deduplicateUsers(payload.users));
-      }
+    newSocket.on('connection_online', (payload: { userId: number }) => {
+      if (!payload?.userId) return;
+      setOnlineUserIds((prev) => {
+        const next = new Set(prev);
+        next.add(payload.userId);
+        return next;
+      });
     });
 
-    newSocket.on('user_online', (payload: { user: UserCard }) => {
-      if (!payload?.user) return;
-      setOnlineUsers((prev) => deduplicateUsers([...prev, payload.user]));
+    newSocket.on('connection_offline', (payload: { userId: number }) => {
+      if (!payload?.userId) return;
+      setOnlineUserIds((prev) => {
+        const next = new Set(prev);
+        next.delete(payload.userId);
+        return next;
+      });
     });
 
-    newSocket.on('user_offline', (payload: { userId: number }) => {
-      setOnlineUsers((prev) => prev.filter((u) => u.id !== payload.userId));
+    newSocket.on('follow_requests_updated', () => {
+      void refreshCounts();
     });
 
     newSocket.on('new_notification', (notif: NotificationItem) => {
       setUnreadNotifications((prev) => prev + 1);
+      if (notif.type === 'follow_request') {
+        void refreshCounts();
+      }
+
       const actionText =
         notif.type === 'like'
           ? 'liked your post'
@@ -110,24 +105,28 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
             ? 'commented on your post'
             : notif.type === 'follow'
               ? 'started following you'
-              : notif.type === 'channel_join_request'
-                ? `requested to join ${notif.channel_name || 'your private channel'}`
-                : notif.type === 'channel_join_approved'
-                  ? `approved your request to join ${notif.channel_name || 'the private channel'}`
-                  : 'declined your private channel join request';
+              : notif.type === 'follow_request'
+                ? 'requested to follow you'
+                : notif.type === 'follow_accepted'
+                  ? 'accepted your follow request'
+                  : notif.type === 'channel_join_request'
+                    ? `requested to join ${notif.channel_name || 'your private channel'}`
+                    : notif.type === 'channel_join_approved'
+                      ? `approved your request to join ${notif.channel_name || 'the private channel'}`
+                      : 'declined your private channel join request';
       showToast(`@${notif.sender.username} ${actionText}`, 'info');
     });
 
-    // Silent background reconciliation for unread notifications & online presence
+    // Silent background reconciliation for unread notifications & follow requests
     const syncTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
-        loadInitialState();
+        void refreshCounts();
       }
     }, 10000);
 
     const handleVisibilityOrFocus = () => {
       if (document.visibilityState === 'visible') {
-        loadInitialState();
+        void refreshCounts();
       }
     };
 
@@ -141,23 +140,18 @@ export function SocketProvider({ children }: { children: React.ReactNode }) {
       newSocket.removeAllListeners();
       newSocket.disconnect();
     };
-  }, [user?.id, showToast]);
-
-  const onlineUserIds = useMemo(
-    () => new Set(onlineUsers.map((u) => u.id)),
-    [onlineUsers]
-  );
+  }, [user?.id, showToast, refreshCounts]);
 
   return (
     <SocketContext.Provider
       value={{
         socket,
         connected,
-        onlineUsers,
         onlineUserIds,
         unreadNotifications,
         setUnreadNotifications,
-        refreshOnlineUsers,
+        pendingFollowRequests,
+        refreshCounts,
       }}
     >
       {children}

@@ -39,3 +39,13 @@ export const writeRateLimiter = rateLimit({
     error: 'You are sending requests too quickly. Please slow down.',
   },
 });
+
+export const searchRateLimiter = rateLimit({
+  windowMs: 60 * 1000, // 1 minute
+  max: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: {
+    error: 'Too many searches. Please wait a few seconds before searching again.',
+  },
+});

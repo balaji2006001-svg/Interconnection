@@ -10,6 +10,9 @@ CREATE TABLE IF NOT EXISTS users (
   email_verified BOOLEAN NOT NULL DEFAULT FALSE,
   profile_image TEXT DEFAULT NULL,
   bio TEXT NOT NULL DEFAULT '',
+  is_private BOOLEAN NOT NULL DEFAULT TRUE,
+  show_activity_status BOOLEAN NOT NULL DEFAULT TRUE,
+  last_active_at TIMESTAMPTZ DEFAULT NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
@@ -106,6 +109,8 @@ CREATE TABLE IF NOT EXISTS notifications (
       'like',
       'comment',
       'follow',
+      'follow_request',
+      'follow_accepted',
       'channel_join_request',
       'channel_join_approved',
       'channel_join_rejected'
@@ -130,9 +135,19 @@ CREATE TABLE IF NOT EXISTS follows (
   id SERIAL PRIMARY KEY,
   follower_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   following_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'accepted' CHECK (status IN ('pending', 'accepted')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   UNIQUE (follower_id, following_id),
   CHECK (follower_id != following_id)
+);
+
+CREATE TABLE IF NOT EXISTS user_blocks (
+  id SERIAL PRIMARY KEY,
+  blocker_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  blocked_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  UNIQUE (blocker_id, blocked_id),
+  CHECK (blocker_id != blocked_id)
 );
 
 CREATE TABLE IF NOT EXISTS pending_registrations (
@@ -159,6 +174,10 @@ CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
 CREATE INDEX IF NOT EXISTS idx_sessions_expires_at ON sessions(expires_at);
 CREATE INDEX IF NOT EXISTS idx_follows_follower ON follows(follower_id);
 CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id);
+CREATE INDEX IF NOT EXISTS idx_follows_following_status ON follows(following_id, status);
+CREATE INDEX IF NOT EXISTS idx_follows_follower_status ON follows(follower_id, status);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocker ON user_blocks(blocker_id);
+CREATE INDEX IF NOT EXISTS idx_user_blocks_blocked ON user_blocks(blocked_id);
 CREATE INDEX IF NOT EXISTS idx_channels_visibility ON channels(visibility);
 CREATE INDEX IF NOT EXISTS idx_channels_code ON channels(channel_code);
 CREATE INDEX IF NOT EXISTS idx_channel_members_channel_user ON channel_members(channel_id, user_id);

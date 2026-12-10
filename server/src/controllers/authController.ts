@@ -47,6 +47,9 @@ function toPublicUser(row: PublicUser): PublicUser {
     email: row.email,
     profile_image: row.profile_image,
     bio: row.bio,
+    is_private: Boolean(row.is_private),
+    show_activity_status: Boolean(row.show_activity_status),
+    last_active_at: row.last_active_at ?? null,
     created_at: row.created_at,
   };
 }
@@ -455,9 +458,9 @@ export async function verifyRegistrationCode(req: Request, res: Response): Promi
       }
 
       const insertResult = await client.query<PublicUser>(
-        `INSERT INTO users (full_name, username, email, password_hash, email_verified)
-         VALUES ($1, $2, $3, $4, TRUE)
-         RETURNING id, full_name, username, email, profile_image, bio, created_at`,
+        `INSERT INTO users (full_name, username, email, password_hash, email_verified, is_private, show_activity_status)
+         VALUES ($1, $2, $3, $4, TRUE, TRUE, TRUE)
+         RETURNING id, full_name, username, email, profile_image, bio, is_private, show_activity_status, last_active_at, created_at`,
         [pending.full_name, pending.username, email, pending.password_hash]
       );
 
@@ -493,7 +496,7 @@ export async function login(req: Request, res: Response): Promise<void> {
   }
 
   const userRow = await queryOne<UserRow>(
-    `SELECT id, full_name, username, email, profile_image, bio, created_at, password_hash, email_verified
+    `SELECT id, full_name, username, email, profile_image, bio, is_private, show_activity_status, last_active_at, created_at, password_hash, email_verified
      FROM users
      WHERE LOWER(username) = LOWER($1) OR LOWER(email) = LOWER($1)`,
     [identifier]

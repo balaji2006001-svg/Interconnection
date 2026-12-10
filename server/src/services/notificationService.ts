@@ -1,10 +1,12 @@
-import { queryAll, queryOne } from '../database/db';
+import { query, queryAll, queryOne } from '../database/db';
 import { emitToUser } from '../socket/socketManager';
 
 export type NotificationType =
   | 'like'
   | 'comment'
   | 'follow'
+  | 'follow_request'
+  | 'follow_accepted'
   | 'channel_join_request'
   | 'channel_join_approved'
   | 'channel_join_rejected';
@@ -125,10 +127,26 @@ export async function listNotificationsForUser(
     LEFT JOIN posts p ON p.id = n.post_id
     LEFT JOIN channels c ON c.id = n.channel_id
     WHERE n.recipient_id = $1
+      AND NOT EXISTS (
+        SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = $1 AND b.blocked_id = n.sender_id)
+           OR (b.blocked_id = $1 AND b.blocker_id = n.sender_id)
+      )
     ORDER BY n.created_at DESC, n.id DESC
     LIMIT $2`,
     [userId, limit]
   );
 
   return rows.map(mapRowToDTO);
+}
+
+export async function deleteFollowRequestNotifications(
+  recipientId: number,
+  senderId: number
+): Promise<void> {
+  await query(
+    `DELETE FROM notifications
+     WHERE recipient_id = $1 AND sender_id = $2 AND type = 'follow_request'`,
+    [recipientId, senderId]
+  );
 }

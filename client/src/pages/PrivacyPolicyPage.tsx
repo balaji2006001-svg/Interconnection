@@ -80,13 +80,15 @@ export function PrivacyPolicyPage() {
         <section className="space-y-2 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
           <h2 className="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-[#1F7A7A]" />
-            3. Invitations &amp; Member Removal
+            3. Private Accounts, Follows, Blocking &amp; Direct Messages
           </h2>
           <p>
-            Private channel owners control access using unique invite links that can be revoked at
-            any time. Channel owners may also remove any member from a channel at any time; removed
-            members immediately lose access to channel data, private media, and live Socket.IO room
-            updates.
+            New accounts start private by default, and you can toggle account privacy or activity
+            status anytime in Settings. When an account is private, only accepted followers can see
+            its posts, comments, likes, and follower lists (enforced on our REST API and Socket.IO
+            events). Direct messages are permitted only between accepted connections who have not
+            blocked each other, and blocking removes follows in both directions and hides both
+            people from each other.
           </p>
         </section>
 

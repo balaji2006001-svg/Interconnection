@@ -1,15 +1,19 @@
 import { apiUrl } from '../config/env';
 import {
+  BlockedUserItem,
   Channel,
   ChannelJoinRequest,
   ChannelMember,
   ChannelMessage,
   ChannelVisibility,
   Comment,
+  FollowRequestItem,
+  FollowStatus,
   MyJoinRequest,
   NetworkInfo,
   NotificationItem,
   Post,
+  SearchUserResult,
   User,
   UserCard,
 } from '../types';
@@ -209,13 +213,9 @@ export const api = {
       { method: 'DELETE' }
     ),
 
-  // Users
-  getUsers: (query?: string) => {
-    const qs = query ? `?q=${encodeURIComponent(query)}` : '';
-    return apiFetch<{ users: UserCard[] }>(`/api/users${qs}`);
-  },
-
-  getOnlineUsers: () => apiFetch<{ users: UserCard[] }>('/api/users/online'),
+  // Users & Privacy
+  searchUsers: (query: string) =>
+    apiFetch<{ users: SearchUserResult[] }>(`/api/users/search?q=${encodeURIComponent(query)}`),
 
   getUserProfile: (userId: number) =>
     apiFetch<{ user: UserCard; posts: Post[] }>(`/api/users/${userId}`),
@@ -226,23 +226,68 @@ export const api = {
       body: formData,
     }),
 
+  updatePrivacySettings: (payload: {
+    is_private?: boolean;
+    show_activity_status?: boolean;
+  }) =>
+    apiFetch<{ user: User }>('/api/users/privacy-settings', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+
   followUser: (userId: number) =>
-    apiFetch<{ following: boolean; followers_count: number }>(
+    apiFetch<{ follow_status: FollowStatus; following: boolean; followers_count: number }>(
       `/api/users/${userId}/follow`,
       { method: 'POST' }
     ),
 
   unfollowUser: (userId: number) =>
-    apiFetch<{ following: boolean; followers_count: number }>(
+    apiFetch<{ follow_status: FollowStatus; following: boolean; followers_count: number }>(
       `/api/users/${userId}/follow`,
       { method: 'DELETE' }
     ),
 
+  getFollowRequests: () =>
+    apiFetch<{ requests: FollowRequestItem[] }>('/api/users/follow-requests'),
+
+  acceptFollowRequest: (followerId: number) =>
+    apiFetch<{ message: string; followers_count: number }>(
+      `/api/users/follow-requests/${followerId}/accept`,
+      { method: 'POST' }
+    ),
+
+  declineFollowRequest: (followerId: number) =>
+    apiFetch<{ message: string }>(`/api/users/follow-requests/${followerId}/decline`, {
+      method: 'POST',
+    }),
+
+  removeFollower: (followerId: number) =>
+    apiFetch<{ message: string; followers_count: number }>(
+      `/api/users/${followerId}/follower`,
+      { method: 'DELETE' }
+    ),
+
+  getFollowers: (userId: number) =>
+    apiFetch<{ users: SearchUserResult[] }>(`/api/users/${userId}/followers`),
+
+  getFollowing: (userId: number) =>
+    apiFetch<{ users: SearchUserResult[] }>(`/api/users/${userId}/following`),
+
+  blockUser: (userId: number) =>
+    apiFetch<{ message: string }>(`/api/users/${userId}/block`, { method: 'POST' }),
+
+  unblockUser: (userId: number) =>
+    apiFetch<{ message: string }>(`/api/users/${userId}/block`, { method: 'DELETE' }),
+
+  getBlockedUsers: () => apiFetch<{ users: BlockedUserItem[] }>('/api/users/blocked'),
+
   // Notifications
   getNotifications: () =>
-    apiFetch<{ notifications: NotificationItem[]; unreadCount: number }>(
-      '/api/notifications'
-    ),
+    apiFetch<{
+      notifications: NotificationItem[];
+      unreadCount: number;
+      pendingRequestsCount?: number;
+    }>('/api/notifications'),
 
   markNotificationRead: (id: number) =>
     apiFetch<{ id: number; is_read: boolean; unreadCount: number }>(

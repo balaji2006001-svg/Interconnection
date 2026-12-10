@@ -5,8 +5,13 @@ export interface User {
   email: string;
   profile_image: string | null;
   bio: string;
+  is_private?: boolean;
+  show_activity_status?: boolean;
+  last_active_at?: string | null;
   created_at: string;
 }
+
+export type FollowStatus = 'none' | 'pending' | 'accepted';
 
 export interface UserCard {
   id: number;
@@ -15,11 +20,42 @@ export interface UserCard {
   profile_image: string | null;
   bio: string;
   created_at: string;
+  is_private?: boolean;
   posts_count?: number;
   followers_count?: number;
   following_count?: number;
   is_following?: boolean;
+  follow_status?: FollowStatus;
+  follows_viewer?: FollowStatus;
+  can_view?: boolean;
   is_online: boolean;
+  last_active_at?: string | null;
+}
+
+export interface SearchUserResult {
+  id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  is_private: boolean;
+  follow_status: FollowStatus;
+}
+
+export interface FollowRequestItem {
+  id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  is_private: boolean;
+  requested_at: string;
+}
+
+export interface BlockedUserItem {
+  id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  blocked_at: string;
 }
 
 export interface AuthorSummary {
@@ -59,6 +95,8 @@ export interface NotificationItem {
     | 'like'
     | 'comment'
     | 'follow'
+    | 'follow_request'
+    | 'follow_accepted'
     | 'channel_join_request'
     | 'channel_join_approved'
     | 'channel_join_rejected';

@@ -1,8 +1,18 @@
 import { Request, Response } from 'express';
 import { query, queryAll, queryOne } from '../database/db';
-import { emitToAll, getOnlineUserIds, getOnlineUsersList, isUserOnline } from '../socket/socketManager';
+import { emitToNonBlockedUsers, emitToUser, isUserOnline } from '../socket/socketManager';
 import { listPosts } from '../services/postService';
-import { createNotification } from '../services/notificationService';
+import {
+  createNotification,
+  deleteFollowRequestNotifications,
+} from '../services/notificationService';
+import {
+  canViewActivityStatus,
+  canViewUserContent,
+  FollowStatus,
+  getFollowStatus,
+  isBlockedBetween,
+} from '../services/privacyService';
 import {
   deletePublicMedia,
   uploadPublicImage,
@@ -10,101 +20,150 @@ import {
 } from '../services/mediaStorageService';
 import { parsePositiveInt, sanitizeText } from '../utils/validation';
 
-interface UserListRow {
+interface SearchUserRow {
+  id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  is_private: boolean;
+  follow_status: string | null;
+}
+
+interface ProfileRow {
   id: number;
   full_name: string;
   username: string;
   profile_image: string | null;
   bio: string;
+  is_private: boolean;
+  show_activity_status: boolean;
+  last_active_at: string | null;
   created_at: string;
   posts_count: number;
   followers_count: number;
   following_count: number;
-  is_following: boolean;
 }
 
-export async function listUsers(req: Request, res: Response): Promise<void> {
+interface FollowListRow {
+  id: number;
+  full_name: string;
+  username: string;
+  profile_image: string | null;
+  is_private: boolean;
+  follow_status: string | null;
+  created_at: string;
+}
+
+function normalizeFollowStatus(raw: string | null | undefined): FollowStatus {
+  if (raw === 'accepted' || raw === 'pending') return raw;
+  return 'none';
+}
+
+async function getAcceptedFollowersCount(userId: number): Promise<number> {
+  const row = await queryOne<{ count: number }>(
+    `SELECT COUNT(*)::int AS count
+     FROM follows f
+     WHERE f.following_id = $1
+       AND f.status = 'accepted'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = f.follower_id)
+            OR (b.blocked_id = $1 AND b.blocker_id = f.follower_id)
+       )`,
+    [userId]
+  );
+  return row?.count ?? 0;
+}
+
+export async function searchUsers(req: Request, res: Response): Promise<void> {
   const viewerId = req.user!.id;
   const searchQuery = sanitizeText(req.query.q);
 
-  let rows: UserListRow[];
-
-  if (searchQuery) {
-    const likePattern = `%${searchQuery}%`;
-    rows = await queryAll<UserListRow>(
-      `SELECT
-        u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
-        (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
-        (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
-        (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-        EXISTS (
-          SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
-        ) AS is_following
-      FROM users u
-      WHERE u.full_name ILIKE $2 OR u.username ILIKE $2
-      ORDER BY u.full_name ASC
-      LIMIT 100`,
-      [viewerId, likePattern]
-    );
-  } else {
-    rows = await queryAll<UserListRow>(
-      `SELECT
-        u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
-        (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
-        (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
-        (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-        EXISTS (
-          SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
-        ) AS is_following
-      FROM users u
-      ORDER BY u.created_at DESC
-      LIMIT 100`,
-      [viewerId]
-    );
+  if (searchQuery.length < 2) {
+    res.status(400).json({ error: 'Please type at least 2 characters to search.' });
+    return;
   }
 
-  const onlineSet = new Set(getOnlineUserIds());
+  const likePattern = `%${searchQuery}%`;
+  const rows = await queryAll<SearchUserRow>(
+    `SELECT
+      u.id,
+      u.full_name,
+      u.username,
+      u.profile_image,
+      u.is_private,
+      (
+        SELECT f.status
+        FROM follows f
+        WHERE f.follower_id = $1 AND f.following_id = u.id
+        LIMIT 1
+      ) AS follow_status
+     FROM users u
+     WHERE u.id != $1
+       AND (u.full_name ILIKE $2 OR u.username ILIKE $2)
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+            OR (b.blocked_id = $1 AND b.blocker_id = u.id)
+       )
+     ORDER BY
+       CASE WHEN LOWER(u.username) = LOWER($3) THEN 0
+            WHEN LOWER(u.username) LIKE LOWER($4) THEN 1
+            ELSE 2 END,
+       u.full_name ASC
+     LIMIT 30`,
+    [viewerId, likePattern, searchQuery, `${searchQuery}%`]
+  );
+
   const users = rows.map((row) => ({
     id: row.id,
     full_name: row.full_name,
     username: row.username,
     profile_image: row.profile_image,
-    bio: row.bio,
-    created_at: row.created_at,
-    posts_count: Number(row.posts_count),
-    followers_count: Number(row.followers_count),
-    following_count: Number(row.following_count),
-    is_following: Boolean(row.is_following),
-    is_online: onlineSet.has(row.id),
+    is_private: Boolean(row.is_private),
+    follow_status: normalizeFollowStatus(row.follow_status),
   }));
 
   res.status(200).json({ users });
 }
 
-export async function getOnlineUsers(_req: Request, res: Response): Promise<void> {
-  const users = await getOnlineUsersList();
-  res.status(200).json({ users });
-}
-
 export async function getUserProfile(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
   const targetUserId = parsePositiveInt(req.params.id);
   if (!targetUserId) {
     res.status(400).json({ error: 'Invalid user ID.' });
     return;
   }
 
-  const row = await queryOne<UserListRow>(
+  if (await isBlockedBetween(viewerId, targetUserId)) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  const row = await queryOne<ProfileRow>(
     `SELECT
-      u.id, u.full_name, u.username, u.profile_image, u.bio, u.created_at,
+      u.id, u.full_name, u.username, u.profile_image, u.bio,
+      u.is_private, u.show_activity_status, u.last_active_at, u.created_at,
       (SELECT COUNT(*)::int FROM posts p WHERE p.user_id = u.id) AS posts_count,
-      (SELECT COUNT(*)::int FROM follows f WHERE f.following_id = u.id) AS followers_count,
-      (SELECT COUNT(*)::int FROM follows f2 WHERE f2.follower_id = u.id) AS following_count,
-      EXISTS (
-        SELECT 1 FROM follows f3 WHERE f3.follower_id = $1 AND f3.following_id = u.id
-      ) AS is_following
+      (SELECT COUNT(*)::int FROM follows f
+       WHERE f.following_id = u.id AND f.status = 'accepted'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = u.id AND b.blocked_id = f.follower_id)
+              OR (b.blocked_id = u.id AND b.blocker_id = f.follower_id)
+         )
+      ) AS followers_count,
+      (SELECT COUNT(*)::int FROM follows f2
+       WHERE f2.follower_id = u.id AND f2.status = 'accepted'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = u.id AND b.blocked_id = f2.following_id)
+              OR (b.blocked_id = u.id AND b.blocker_id = f2.following_id)
+         )
+      ) AS following_count
     FROM users u
-    WHERE u.id = $2`,
-    [req.user!.id, targetUserId]
+    WHERE u.id = $1`,
+    [targetUserId]
   );
 
   if (!row) {
@@ -112,11 +171,25 @@ export async function getUserProfile(req: Request, res: Response): Promise<void>
     return;
   }
 
-  const posts = await listPosts({
-    viewerId: req.user!.id,
-    userId: targetUserId,
-    limit: 50,
-  });
+  const isOwn = viewerId === targetUserId;
+  const followStatus: FollowStatus = isOwn
+    ? 'none'
+    : await getFollowStatus(viewerId, targetUserId);
+  const followsViewer: FollowStatus = isOwn
+    ? 'none'
+    : await getFollowStatus(targetUserId, viewerId);
+
+  const canView = isOwn || !row.is_private || followStatus === 'accepted';
+  const showStatus = await canViewActivityStatus(viewerId, targetUserId);
+  const onlineNow = showStatus ? isUserOnline(row.id) : false;
+
+  const posts = canView
+    ? await listPosts({
+        viewerId,
+        userId: targetUserId,
+        limit: 50,
+      })
+    : [];
 
   res.status(200).json({
     user: {
@@ -126,11 +199,20 @@ export async function getUserProfile(req: Request, res: Response): Promise<void>
       profile_image: row.profile_image,
       bio: row.bio,
       created_at: row.created_at,
+      is_private: Boolean(row.is_private),
       posts_count: Number(row.posts_count),
       followers_count: Number(row.followers_count),
       following_count: Number(row.following_count),
-      is_following: Boolean(row.is_following),
-      is_online: isUserOnline(row.id),
+      follow_status: followStatus,
+      follows_viewer: followsViewer,
+      is_following: followStatus === 'accepted',
+      can_view: canView,
+      is_online: onlineNow,
+      last_active_at: showStatus
+        ? onlineNow
+          ? new Date().toISOString()
+          : row.last_active_at
+        : null,
     },
     posts,
   });
@@ -192,15 +274,18 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
     email: string;
     profile_image: string | null;
     bio: string;
+    is_private: boolean;
+    show_activity_status: boolean;
+    last_active_at: string | null;
     created_at: string;
   }>(
-    `SELECT id, full_name, username, email, profile_image, bio, created_at
+    `SELECT id, full_name, username, email, profile_image, bio, is_private, show_activity_status, last_active_at, created_at
      FROM users WHERE id = $1`,
     [user.id]
   );
 
   if (updated) {
-    emitToAll('user_profile_updated', {
+    void emitToNonBlockedUsers(user.id, 'user_profile_updated', {
       id: updated.id,
       full_name: updated.full_name,
       username: updated.username,
@@ -212,66 +297,422 @@ export async function updateProfile(req: Request, res: Response): Promise<void> 
   res.status(200).json({ user: updated });
 }
 
+export async function updatePrivacySettings(req: Request, res: Response): Promise<void> {
+  const user = req.user!;
+  const hasPrivate = typeof req.body.is_private === 'boolean';
+  const hasActivity = typeof req.body.show_activity_status === 'boolean';
+
+  if (!hasPrivate && !hasActivity) {
+    res.status(400).json({ error: 'No privacy setting provided.' });
+    return;
+  }
+
+  const nextPrivate = hasPrivate ? Boolean(req.body.is_private) : user.is_private;
+  const nextActivity = hasActivity
+    ? Boolean(req.body.show_activity_status)
+    : user.show_activity_status;
+
+  await query(
+    `UPDATE users SET is_private = $1, show_activity_status = $2 WHERE id = $3`,
+    [nextPrivate, nextActivity, user.id]
+  );
+
+  const updated = await queryOne<{
+    id: number;
+    full_name: string;
+    username: string;
+    email: string;
+    profile_image: string | null;
+    bio: string;
+    is_private: boolean;
+    show_activity_status: boolean;
+    last_active_at: string | null;
+    created_at: string;
+  }>(
+    `SELECT id, full_name, username, email, profile_image, bio, is_private, show_activity_status, last_active_at, created_at
+     FROM users WHERE id = $1`,
+    [user.id]
+  );
+
+  res.status(200).json({ user: updated });
+}
+
 export async function followUser(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
   const targetId = parsePositiveInt(req.params.id);
   if (!targetId) {
     res.status(400).json({ error: 'Invalid user ID.' });
     return;
   }
 
-  if (targetId === req.user!.id) {
+  if (targetId === viewerId) {
     res.status(400).json({ error: 'You cannot follow yourself.' });
     return;
   }
 
-  const targetExists = await queryOne<{ id: number }>(`SELECT id FROM users WHERE id = $1`, [
-    targetId,
-  ]);
-  if (!targetExists) {
+  if (await isBlockedBetween(viewerId, targetId)) {
     res.status(404).json({ error: 'User not found.' });
     return;
   }
 
-  const info = await query(
-    `INSERT INTO follows (follower_id, following_id)
-     VALUES ($1, $2)
-     ON CONFLICT (follower_id, following_id) DO NOTHING`,
-    [req.user!.id, targetId]
-  );
-
-  if ((info.rowCount ?? 0) > 0) {
-    await createNotification({
-      recipientId: targetId,
-      senderId: req.user!.id,
-      type: 'follow',
-      postId: null,
-    });
-  }
-
-  const countRow = await queryOne<{ count: number }>(
-    `SELECT COUNT(*)::int AS count FROM follows WHERE following_id = $1`,
+  const targetUser = await queryOne<{ id: number; is_private: boolean }>(
+    `SELECT id, is_private FROM users WHERE id = $1`,
     [targetId]
   );
+  if (!targetUser) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
 
-  res.status(200).json({ following: true, followers_count: countRow?.count ?? 0 });
+  const existing = await queryOne<{ status: 'pending' | 'accepted' }>(
+    `SELECT status FROM follows WHERE follower_id = $1 AND following_id = $2`,
+    [viewerId, targetId]
+  );
+
+  if (existing) {
+    const followersCount = await getAcceptedFollowersCount(targetId);
+    res.status(200).json({
+      follow_status: existing.status,
+      following: existing.status === 'accepted',
+      followers_count: followersCount,
+    });
+    return;
+  }
+
+  const nextStatus: 'pending' | 'accepted' = targetUser.is_private ? 'pending' : 'accepted';
+
+  await query(
+    `INSERT INTO follows (follower_id, following_id, status)
+     VALUES ($1, $2, $3)
+     ON CONFLICT (follower_id, following_id) DO NOTHING`,
+    [viewerId, targetId, nextStatus]
+  );
+
+  await createNotification({
+    recipientId: targetId,
+    senderId: viewerId,
+    type: nextStatus === 'pending' ? 'follow_request' : 'follow',
+    postId: null,
+  });
+
+  if (nextStatus === 'pending') {
+    emitToUser(targetId, 'follow_requests_updated', { userId: viewerId });
+  }
+
+  const followersCount = await getAcceptedFollowersCount(targetId);
+
+  res.status(200).json({
+    follow_status: nextStatus,
+    following: nextStatus === 'accepted',
+    followers_count: followersCount,
+  });
 }
 
 export async function unfollowUser(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
   const targetId = parsePositiveInt(req.params.id);
   if (!targetId) {
     res.status(400).json({ error: 'Invalid user ID.' });
     return;
   }
 
-  await query(`DELETE FROM follows WHERE follower_id = $1 AND following_id = $2`, [
-    req.user!.id,
+  const deleted = await queryOne<{ status: 'pending' | 'accepted' }>(
+    `DELETE FROM follows
+     WHERE follower_id = $1 AND following_id = $2
+     RETURNING status`,
+    [viewerId, targetId]
+  );
+
+  if (deleted?.status === 'pending') {
+    await deleteFollowRequestNotifications(targetId, viewerId);
+    emitToUser(targetId, 'follow_requests_updated', { userId: viewerId });
+  }
+
+  const followersCount = await getAcceptedFollowersCount(targetId);
+
+  res.status(200).json({
+    follow_status: 'none',
+    following: false,
+    followers_count: followersCount,
+  });
+}
+
+export async function getFollowRequests(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.id;
+
+  const rows = await queryAll<{
+    id: number;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+    is_private: boolean;
+    requested_at: string;
+  }>(
+    `SELECT
+      u.id, u.full_name, u.username, u.profile_image, u.is_private,
+      f.created_at AS requested_at
+     FROM follows f
+     JOIN users u ON u.id = f.follower_id
+     WHERE f.following_id = $1
+       AND f.status = 'pending'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+            OR (b.blocked_id = $1 AND b.blocker_id = u.id)
+       )
+     ORDER BY f.created_at DESC`,
+    [userId]
+  );
+
+  res.status(200).json({
+    requests: rows.map((r) => ({
+      ...r,
+      is_private: Boolean(r.is_private),
+    })),
+  });
+}
+
+export async function acceptFollowRequest(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.id;
+  const followerId = parsePositiveInt(req.params.followerId);
+  if (!followerId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  if (await isBlockedBetween(userId, followerId)) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  const updated = await queryOne<{ id: number }>(
+    `UPDATE follows
+     SET status = 'accepted'
+     WHERE follower_id = $1 AND following_id = $2 AND status = 'pending'
+     RETURNING id`,
+    [followerId, userId]
+  );
+
+  if (!updated) {
+    res.status(404).json({ error: 'Follow request not found.' });
+    return;
+  }
+
+  await deleteFollowRequestNotifications(userId, followerId);
+  await createNotification({
+    recipientId: followerId,
+    senderId: userId,
+    type: 'follow_accepted',
+    postId: null,
+  });
+
+  emitToUser(userId, 'follow_requests_updated', { followerId });
+
+  const followersCount = await getAcceptedFollowersCount(userId);
+  res.status(200).json({ message: 'Follow request accepted.', followers_count: followersCount });
+}
+
+export async function declineFollowRequest(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.id;
+  const followerId = parsePositiveInt(req.params.followerId);
+  if (!followerId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  const deleted = await queryOne<{ id: number }>(
+    `DELETE FROM follows
+     WHERE follower_id = $1 AND following_id = $2 AND status = 'pending'
+     RETURNING id`,
+    [followerId, userId]
+  );
+
+  if (!deleted) {
+    res.status(404).json({ error: 'Follow request not found.' });
+    return;
+  }
+
+  await deleteFollowRequestNotifications(userId, followerId);
+  emitToUser(userId, 'follow_requests_updated', { followerId });
+  res.status(200).json({ message: 'Follow request declined.' });
+}
+
+export async function removeFollower(req: Request, res: Response): Promise<void> {
+  const userId = req.user!.id;
+  const followerId = parsePositiveInt(req.params.id);
+  if (!followerId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  await query(
+    `DELETE FROM follows WHERE follower_id = $1 AND following_id = $2`,
+    [followerId, userId]
+  );
+  await deleteFollowRequestNotifications(userId, followerId);
+
+  const followersCount = await getAcceptedFollowersCount(userId);
+  res.status(200).json({ message: 'Follower removed.', followers_count: followersCount });
+}
+
+export async function getFollowers(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
+  const targetUserId = parsePositiveInt(req.params.id);
+  if (!targetUserId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  const access = await canViewUserContent(viewerId, targetUserId);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'User not found.' : 'This account is private.',
+    });
+    return;
+  }
+
+  const rows = await queryAll<FollowListRow>(
+    `SELECT
+      u.id, u.full_name, u.username, u.profile_image, u.is_private, u.created_at,
+      (SELECT f2.status FROM follows f2 WHERE f2.follower_id = $1 AND f2.following_id = u.id LIMIT 1) AS follow_status
+     FROM follows f
+     JOIN users u ON u.id = f.follower_id
+     WHERE f.following_id = $2
+       AND f.status = 'accepted'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+            OR (b.blocked_id = $1 AND b.blocker_id = u.id)
+       )
+     ORDER BY f.created_at DESC`,
+    [viewerId, targetUserId]
+  );
+
+  res.status(200).json({
+    users: rows.map((r) => ({
+      ...r,
+      is_private: Boolean(r.is_private),
+      follow_status: normalizeFollowStatus(r.follow_status),
+    })),
+  });
+}
+
+export async function getFollowing(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
+  const targetUserId = parsePositiveInt(req.params.id);
+  if (!targetUserId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  const access = await canViewUserContent(viewerId, targetUserId);
+  if (!access.allowed) {
+    res.status(access.blocked ? 404 : 403).json({
+      error: access.blocked ? 'User not found.' : 'This account is private.',
+    });
+    return;
+  }
+
+  const rows = await queryAll<FollowListRow>(
+    `SELECT
+      u.id, u.full_name, u.username, u.profile_image, u.is_private, u.created_at,
+      (SELECT f2.status FROM follows f2 WHERE f2.follower_id = $1 AND f2.following_id = u.id LIMIT 1) AS follow_status
+     FROM follows f
+     JOIN users u ON u.id = f.following_id
+     WHERE f.follower_id = $2
+       AND f.status = 'accepted'
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = u.id)
+            OR (b.blocked_id = $1 AND b.blocker_id = u.id)
+       )
+     ORDER BY f.created_at DESC`,
+    [viewerId, targetUserId]
+  );
+
+  res.status(200).json({
+    users: rows.map((r) => ({
+      ...r,
+      is_private: Boolean(r.is_private),
+      follow_status: normalizeFollowStatus(r.follow_status),
+    })),
+  });
+}
+
+export async function blockUser(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
+  const targetId = parsePositiveInt(req.params.id);
+  if (!targetId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  if (targetId === viewerId) {
+    res.status(400).json({ error: 'You cannot block yourself.' });
+    return;
+  }
+
+  const exists = await queryOne<{ id: number }>(`SELECT id FROM users WHERE id = $1`, [targetId]);
+  if (!exists) {
+    res.status(404).json({ error: 'User not found.' });
+    return;
+  }
+
+  await query(
+    `INSERT INTO user_blocks (blocker_id, blocked_id)
+     VALUES ($1, $2)
+     ON CONFLICT (blocker_id, blocked_id) DO NOTHING`,
+    [viewerId, targetId]
+  );
+
+  await query(
+    `DELETE FROM follows
+     WHERE (follower_id = $1 AND following_id = $2)
+        OR (follower_id = $2 AND following_id = $1)`,
+    [viewerId, targetId]
+  );
+
+  await query(
+    `DELETE FROM notifications
+     WHERE (recipient_id = $1 AND sender_id = $2)
+        OR (recipient_id = $2 AND sender_id = $1)`,
+    [viewerId, targetId]
+  );
+
+  res.status(200).json({ message: 'User blocked.' });
+}
+
+export async function unblockUser(req: Request, res: Response): Promise<void> {
+  const viewerId = req.user!.id;
+  const targetId = parsePositiveInt(req.params.id);
+  if (!targetId) {
+    res.status(400).json({ error: 'Invalid user ID.' });
+    return;
+  }
+
+  await query(`DELETE FROM user_blocks WHERE blocker_id = $1 AND blocked_id = $2`, [
+    viewerId,
     targetId,
   ]);
 
-  const countRow = await queryOne<{ count: number }>(
-    `SELECT COUNT(*)::int AS count FROM follows WHERE following_id = $1`,
-    [targetId]
+  res.status(200).json({ message: 'User unblocked.' });
+}
+
+export async function getBlockedUsers(req: Request, res: Response): Promise<void> {
+  const rows = await queryAll<{
+    id: number;
+    full_name: string;
+    username: string;
+    profile_image: string | null;
+    blocked_at: string;
+  }>(
+    `SELECT u.id, u.full_name, u.username, u.profile_image, b.created_at AS blocked_at
+     FROM user_blocks b
+     JOIN users u ON u.id = b.blocked_id
+     WHERE b.blocker_id = $1
+     ORDER BY b.created_at DESC`,
+    [req.user!.id]
   );
 
-  res.status(200).json({ following: false, followers_count: countRow?.count ?? 0 });
+  res.status(200).json({ users: rows });
 }

@@ -129,6 +129,11 @@ export async function listPosts(options: {
     const rows = await queryAll<PostRow>(
       `${POST_SELECT_CLAUSE}
        WHERE p.user_id = $2
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
+              OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
+         )
        ORDER BY p.created_at DESC, p.id DESC
        LIMIT $3 OFFSET $4`,
       [options.viewerId, options.userId, limit, offset]
@@ -138,6 +143,20 @@ export async function listPosts(options: {
 
   const rows = await queryAll<PostRow>(
     `${POST_SELECT_CLAUSE}
+     WHERE (
+       p.user_id = $1
+       OR EXISTS (
+         SELECT 1 FROM follows f
+         WHERE f.follower_id = $1
+           AND f.following_id = p.user_id
+           AND f.status = 'accepted'
+       )
+     )
+       AND NOT EXISTS (
+         SELECT 1 FROM user_blocks b
+         WHERE (b.blocker_id = $1 AND b.blocked_id = p.user_id)
+            OR (b.blocked_id = $1 AND b.blocker_id = p.user_id)
+       )
      ORDER BY p.created_at DESC, p.id DESC
      LIMIT $2 OFFSET $3`,
     [options.viewerId, limit, offset]
@@ -145,7 +164,10 @@ export async function listPosts(options: {
   return rows.map(mapPostRow);
 }
 
-export async function listCommentsForPost(postId: number): Promise<CommentDTO[]> {
+export async function listCommentsForPost(
+  postId: number,
+  viewerId?: number
+): Promise<CommentDTO[]> {
   const rows = await queryAll<CommentRow>(
     `SELECT
       c.id,
@@ -159,8 +181,13 @@ export async function listCommentsForPost(postId: number): Promise<CommentDTO[]>
     FROM comments c
     JOIN users u ON u.id = c.user_id
     WHERE c.post_id = $1
+      AND ($2::int IS NULL OR NOT EXISTS (
+        SELECT 1 FROM user_blocks b
+        WHERE (b.blocker_id = $2 AND b.blocked_id = c.user_id)
+           OR (b.blocked_id = $2 AND b.blocker_id = c.user_id)
+      ))
     ORDER BY c.created_at ASC, c.id ASC`,
-    [postId]
+    [postId, viewerId ?? null]
   );
 
   return rows.map(mapCommentRow);

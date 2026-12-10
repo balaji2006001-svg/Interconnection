@@ -5,15 +5,38 @@ import { parsePositiveInt } from '../utils/validation';
 
 export async function getNotifications(req: Request, res: Response): Promise<void> {
   const userId = req.user!.id;
-  const notifications = await listNotificationsForUser(userId, 60);
-  const unreadRow = await queryOne<{ count: number }>(
-    `SELECT COUNT(*)::int AS count FROM notifications WHERE recipient_id = $1 AND is_read = FALSE`,
-    [userId]
-  );
+  const [notifications, unreadRow, pendingReqRow] = await Promise.all([
+    listNotificationsForUser(userId, 60),
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+       FROM notifications n
+       WHERE n.recipient_id = $1
+         AND n.is_read = FALSE
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = $1 AND b.blocked_id = n.sender_id)
+              OR (b.blocked_id = $1 AND b.blocker_id = n.sender_id)
+         )`,
+      [userId]
+    ),
+    queryOne<{ count: number }>(
+      `SELECT COUNT(*)::int AS count
+       FROM follows f
+       WHERE f.following_id = $1
+         AND f.status = 'pending'
+         AND NOT EXISTS (
+           SELECT 1 FROM user_blocks b
+           WHERE (b.blocker_id = $1 AND b.blocked_id = f.follower_id)
+              OR (b.blocked_id = $1 AND b.blocker_id = f.follower_id)
+         )`,
+      [userId]
+    ),
+  ]);
 
   res.status(200).json({
     notifications,
     unreadCount: unreadRow?.count ?? 0,
+    pendingRequestsCount: pendingReqRow?.count ?? 0,
   });
 }
 
